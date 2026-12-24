@@ -19,6 +19,7 @@ from ticker_price_data import close_shared_pool, get_stock_info
 from ..infra.db import create_engine, init_db
 from ..infra.repos import (
     AdvisorRepo,
+    BreakoutRepo,
     CusipTickerRepo,
     GammaExposureRepo,
     MarketBreadthRepo,
@@ -35,6 +36,8 @@ from ..runtime.advisor_evaluator import (
     DEFAULT_INTERVAL as ADVISOR_EVAL_INTERVAL,
     run_advisor_evaluation,
 )
+from ..runtime.breakout_screen import DEFAULT_INTERVAL as BREAKOUT_SCREEN_INTERVAL
+from ..runtime.breakout_screen import run_breakout_screens
 from ..runtime.broadcast import Broadcaster
 from ..runtime.enricher import AssetEnricher
 from ..runtime.gamma_exposure_snapshot import (
@@ -45,6 +48,7 @@ from ..runtime.fund_holdings_refresh import (
     DEFAULT_INTERVAL as FUND_HOLDINGS_INTERVAL,
     run_fund_holdings_refresh,
 )
+from ..runtime.ibkr_flex_sync import FlexSyncState, run_ibkr_flex_sync
 from ..runtime.ibkr_sync import run_ibkr_sync
 from ..runtime.market_breadth_snapshot import (
     DEFAULT_INTERVAL as MARKET_BREADTH_INTERVAL,
@@ -71,6 +75,9 @@ from ..runtime.portfolio_valuation import (
     value_holdings,
 )
 from ..config import integration_summary
+from ..runtime.backend_health import DEFAULT_INTERVAL as BACKEND_HEALTH_INTERVAL
+from ..runtime.backend_health import DEFAULT_PATH as BACKEND_HEALTH_PATH
+from ..runtime.backend_health import BackendHealth, run_heartbeat
 from ..runtime.streamer import STREAM_STATUS, run_stream
 from ..runtime.symbols import merge_symbols
 from ..runtime.trader_evaluator import (
@@ -98,6 +105,7 @@ from ..services.ibkr import (
     quote_symbol,
     restart_gateway_container,
 )
+from ..services.ibkr_flex import flex_account_summary, flex_credentials
 from ..services.macro_market import get_macro_snapshot
 from ..services.market_hours_service import get_stock_market_hours
 from ..services.nasdaq_service import get_halt_data
@@ -122,6 +130,7 @@ from ..services.reddit_service import (
     is_valid_subreddit_name,
 )
 from ..services import reddit_trends_service
+from ..services.breakout_screener import CRITERIA as BREAKOUT_CRITERIA
 from ..services.market_breadth_service import (
     UNIVERSE_KEYS as BREADTH_UNIVERSES,
     get_market_breadth,
@@ -170,6 +179,7 @@ GAMMA_EXPOSURE_REPO = GammaExposureRepo(Session)
 CUSIP_TICKER_REPO = CusipTickerRepo(Session)
 MARKET_BREADTH_REPO = MarketBreadthRepo(Session)
 ADVISOR_REPO = AdvisorRepo(Session)
+BREAKOUT_REPO = BreakoutRepo(Session)
 BROADCAST = Broadcaster()
 logger = logging.getLogger(__name__)
 logging.getLogger("httpx").setLevel(logging.INFO)
@@ -180,6 +190,19 @@ logging.getLogger("httpcore").setLevel(logging.INFO)
 async def lifespan(app: FastAPI):
     startup_started = time.perf_counter()
     logger.info("[startup] initializing application")
+
+    # First, so a run that dies while loading its models is on record too.
+    backend_health = BackendHealth(
+        os.getenv("BACKEND_HEALTH_PATH", BACKEND_HEALTH_PATH)
+    )
+    backend_health.start()
+    app.state.backend_health = backend_health
+    heartbeat_task = asyncio.create_task(
+        run_heartbeat(
+            backend_health,
+            interval=int(os.getenv("BACKEND_HEALTH_INTERVAL", BACKEND_HEALTH_INTERVAL)),
+        )
+    )
 
     await init_db(ENGINE)
     app.state.API_KEY = os.getenv("API_KEY", "")
@@ -233,6 +256,23 @@ async def lifespan(app: FastAPI):
         )
     else:
         app.state.ibkr_gateway = None
+
+    # The Flex statement works without the Gateway, so it has its own switch.
+    flex_task: asyncio.Task | None = None
+    app.state.ibkr_flex = None
+    if (credentials := flex_credentials()) is not None:
+        flex_state = FlexSyncState(
+            interval=int(os.getenv("IBKR_FLEX_INTERVAL", "21600"))
+        )
+        app.state.ibkr_flex = flex_state
+        flex_task = asyncio.create_task(
+            run_ibkr_flex_sync(
+                IBKR_REPO, *credentials, flex_state, app.state.ibkr_gateway
+            )
+        )
+        logger.info(
+            "[ibkr-flex] sync worker started (interval=%ds)", flex_state.interval
+        )
 
     snapshot_interval = int(os.getenv("PORTFOLIO_SNAPSHOT_INTERVAL", SNAPSHOT_INTERVAL))
     snapshot_task = asyncio.create_task(
@@ -321,6 +361,18 @@ async def lifespan(app: FastAPI):
         market_breadth_interval,
     )
 
+    breakout_interval = int(
+        os.getenv("BREAKOUT_SCREEN_INTERVAL", BREAKOUT_SCREEN_INTERVAL)
+    )
+    breakout_task = None
+    if breakout_interval > 0:
+        breakout_task = asyncio.create_task(
+            run_breakout_screens(BREAKOUT_REPO, interval=breakout_interval)
+        )
+        logger.info(
+            "[breakouts] screener worker started (interval=%ds)", breakout_interval
+        )
+
     try:
         logger.info(
             "[startup] application ready in %.2fs",
@@ -329,7 +381,13 @@ async def lifespan(app: FastAPI):
         logger.info("[startup] integrations: %s", integration_summary())
         yield
     finally:
+        # Before anything that can hang: Docker kills a slow shutdown, and that
+        # must not read as a crash on the next start.
+        backend_health.stop()
         logger.info("[shutdown] stopping background workers")
+        heartbeat_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await heartbeat_task
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
@@ -353,11 +411,19 @@ async def lifespan(app: FastAPI):
         market_breadth_task.cancel()
         with suppress(asyncio.CancelledError):
             await market_breadth_task
+        if breakout_task is not None:
+            breakout_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await breakout_task
         if reddit_task is not None:
             reddit_task.cancel()
             with suppress(asyncio.CancelledError):
                 await reddit_task
             await reddit_trends_service.close()
+        if flex_task is not None:
+            flex_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await flex_task
         if ibkr_task is not None:
             ibkr_task.cancel()
             with suppress(asyncio.CancelledError):
@@ -912,6 +978,53 @@ async def market_breadth_history(
     return {"universe": key, "days": days, "points": points}
 
 
+@app.get("/api/stocks/breakouts")
+async def stock_breakouts(_=Depends(api_key_dep)):
+    """Stocks that just entered a weekly stage-2 uptrend (above a rising
+    30-week average) with relative strength and volume behind the move.
+
+    The latest screener run: ``breakouts`` pass every check, best first;
+    ``watch`` are fresh stage-2 entries missing one (``failed`` says which).
+    ``run`` is ``null`` until the worker's first pass has finished.
+    """
+    latest = await BREAKOUT_REPO.latest()
+    if latest is None:
+        return {
+            "run": None,
+            "breakouts": [],
+            "watch": [],
+            "criteria": BREAKOUT_CRITERIA,
+        }
+    return {**latest, "criteria": BREAKOUT_CRITERIA}
+
+
+@app.get("/api/stocks/breakouts/history")
+async def stock_breakouts_history(
+    days: int = Query(90, ge=1, le=730),
+    symbol: str | None = Query(default=None),
+    _=Depends(api_key_dep),
+):
+    """Every breakout the screener flagged in the last ``days``, newest first,
+    with the price when flagged and the return since (its track record)."""
+    rows = await BREAKOUT_REPO.flagged(days=days, symbol=symbol)
+    returns = [
+        r["return_since_flag_pct"]
+        for r in rows
+        if r.get("return_since_flag_pct") is not None
+    ]
+    summary = {
+        "flagged": len(rows),
+        "with_return": len(returns),
+        "avg_return_pct": round(sum(returns) / len(returns), 2) if returns else None,
+        "win_rate_pct": (
+            round(100 * sum(1 for r in returns if r > 0) / len(returns), 1)
+            if returns
+            else None
+        ),
+    }
+    return {"days": days, "summary": summary, "signals": rows}
+
+
 @app.get("/api/market/world-indices")
 async def world_indices(_=Depends(api_key_dep)):
     """Overseas index moves grouped by region, to read the US open (issue #218).
@@ -1365,28 +1478,6 @@ async def portfolio_summary(_=Depends(api_key_dep)):
     }
 
 
-_RANGE_LOOKBACK_DAYS: dict[str, int | None] = {
-    "1W": 7,
-    "1M": 31,
-    "3M": 93,
-    "6M": 186,
-    "YTD": None,  # resolved against Jan 1 of the current year
-    "1Y": 366,
-    "5Y": 1830,
-    "MAX": None,
-}
-
-
-def _snapshot_cutoff(range_key: str) -> datetime | None:
-    """Earliest snapshot timestamp worth loading for a chart range."""
-    now = datetime.now(timezone.utc)
-    if range_key == "YTD":
-        return datetime(now.year, 1, 1, tzinfo=timezone.utc)
-
-    days = _RANGE_LOOKBACK_DAYS.get(range_key)
-    return now - timedelta(days=days) if days else None
-
-
 @app.get("/api/portfolio/history")
 async def portfolio_history(
     range: str = Query(default=DEFAULT_HISTORY_RANGE),
@@ -1396,7 +1487,8 @@ async def portfolio_history(
     """Portfolio value over time for the requested range.
 
     Values are reconstructed from each holding's historical closes and
-    overridden by stored snapshots wherever one exists for that day.
+    overridden by stored snapshots wherever one exists for that day. They
+    include the net proceeds of trades, so a sale does not read as a loss.
     """
     range_key = normalize_range(range)
     resolved_source, holdings = await resolve_holdings(
@@ -1411,6 +1503,7 @@ async def portfolio_history(
             "holdings": [],
             "points": [],
             "cost_basis": 0.0,
+            "trade_proceeds": 0.0,
             "start_value": None,
             "end_value": None,
             "change": None,
@@ -1418,15 +1511,14 @@ async def portfolio_history(
             "missing_symbols": [],
         }
 
-    snapshots = await PORTFOLIO_REPO.list_snapshots(
-        source=resolved_source, since=_snapshot_cutoff(range_key)
-    )
+    snapshots = await PORTFOLIO_REPO.list_snapshots(source=resolved_source)
     valuation = await value_holdings(holdings)
     history = await build_value_history(
         holdings,
         range_key,
         snapshots=snapshots,
         live_totals=valuation["totals"],
+        live_positions=valuation["positions"],
     )
 
     return {
@@ -1496,9 +1588,20 @@ async def x_status(_=Depends(api_key_dep)):
     return dict(STREAM_STATUS)
 
 
+@app.get("/api/backend/status")
+async def backend_status(request: Request, _=Depends(api_key_dep)):
+    """Uptime, unexpected restarts and peak memory of the backend itself."""
+    health: BackendHealth | None = getattr(request.app.state, "backend_health", None)
+    if health is None:
+        raise HTTPException(status_code=503, detail="Heartbeat is not running")
+    return health.snapshot()
+
+
 @app.get("/api/ibkr/status")
 async def ibkr_status(request: Request, _=Depends(api_key_dep)):
     gateway: IbkrGateway | None = request.app.state.ibkr_gateway
+    flex_state: FlexSyncState | None = getattr(request.app.state, "ibkr_flex", None)
+    flex = flex_state.as_dict() if flex_state else {"configured": False}
     if gateway is None:
         return {
             "configured": False,
@@ -1507,9 +1610,11 @@ async def ibkr_status(request: Request, _=Depends(api_key_dep)):
             "relogin_available": False,
             "last_sync": None,
             "last_error": None,
+            "flex": flex,
         }
     state = gateway.state()
     return {
+        "flex": flex,
         "configured": True,
         # Only a session that is syncing counts: the socket to the Gateway
         # stays open after IBKR logs it out.
@@ -1625,10 +1730,24 @@ async def ibkr_trades(
 
 @app.get("/api/ibkr/account")
 async def ibkr_account(request: Request, _=Depends(api_key_dep)):
+    """Account values: live from the Gateway, else the last Flex statement.
+
+    Flex values carry ``as_of`` (the statement day) and ``source: "flex"``.
+    """
     gateway: IbkrGateway | None = request.app.state.ibkr_gateway
-    if gateway is None or not gateway.is_connected():
-        return {}
-    return await gateway.get_account_summary()
+    summary: dict = {}
+    if gateway is not None and gateway.is_connected():
+        summary = await gateway.get_account_summary()
+        if summary and gateway.state() == "ok":
+            return summary
+    return flex_account_summary(await IBKR_REPO.latest_equity()) or summary
+
+
+@app.get("/api/ibkr/equity")
+async def ibkr_equity(days: int = Query(365, ge=1, le=3650), _=Depends(api_key_dep)):
+    """Daily account value (cash, stock, options, total) from Flex statements."""
+    since = (datetime.now(timezone.utc).date() - timedelta(days=days)).isoformat()
+    return await IBKR_REPO.list_equity(since=since)
 
 
 @app.get("/api/trending-crypto")

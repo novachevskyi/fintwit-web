@@ -13,7 +13,7 @@ ticker-classifier==0.1.6
 Pillow==12.2.0
 pytesseract==0.3.13
 requests
-transformers==5.5.4
+transformers==5.21.0
 # Tweet sentiment runs FinTwitRoBERTa's int8 ONNX export (app/ml/sentiment.py).
 # onnxruntime ships manylinux aarch64 wheels, so this installs on a Raspberry Pi.
 onnxruntime==1.31.1
@@ -27,7 +27,7 @@ huggingface_hub
 fastapi==0.141.1
 uvicorn==0.43.0
 sqlalchemy[asyncio]==2.0.49
-aiosqlite<=0.17.0
+aiosqlite<=0.22.1
 ticker-price-data==0.1.5
 pytest==9.1.1
 pytest-asyncio==1.4.0
@@ -36,8 +36,8 @@ httpx==0.28.1
 mcp==2.3.0
 asyncpraw==8.0.3
 dotenv==0.9.9
-lxml==6.0.4
-python-dateutil==2.9.0
+lxml==6.1.3
+python-dateutil==2.9.0.post0
 ib_insync==0.9.86
 tradingview-scraper==0.4.20
 tradingview-ta==3.3.0

@@ -21,6 +21,8 @@ On startup the backend logs one line showing which integrations are active, e.g.
 | `X_CURL_PATH` | `curl.txt` (Docker: `state/curl.txt`) | Legacy auth: a captured `HomeLatestTimeline` cURL, used when the two cookies are unset. |
 | `X_STREAM_TWEET_TIMEOUT` | `120` | Seconds one post may spend in enrichment and the ML models before it is skipped, with the stuck step logged, so one hung download can't freeze the timeline. |
 | `X_STREAM_STALL_AFTER` | `300` | Seconds without a timeline poll or finished post before `/api/x/status` reports `stalled` (its `detail` names the stuck step) and the timeline shows a notice. |
+| `BACKEND_HEALTH_PATH` | `state/backend_health.json` | Heartbeat file that lets a killed backend leave a trace: the next start logs a warning, and the dashboard header counts the unexpected restart. Keep it on a volume that outlives the container. |
+| `BACKEND_HEALTH_INTERVAL` | `60` | Seconds between heartbeats. |
 | `XTIMELINE_LAST_ID_PATH` | `state/last_id.txt` | Where the newest seen tweet id is kept between restarts. |
 | `XCLIENT_DEBUG_HTTP` | off | `1` logs every timeline request, with secrets masked. |
 
@@ -80,6 +82,7 @@ accepted in place of the client id, secret and user agent.
 | `IBKR_REQUEST_TIMEOUT` | `30` | Seconds to wait for the gateway to answer a request. A logged-out gateway never answers, so the sync fails instead of hanging. |
 | `IBKR_GATEWAY_CONTROL_URL` | — | Docker API proxy that may restart the gateway, which powers the dashboard's **Re-login** button. Docker Compose sets it to the `ibgateway-control` service; unset hides the button. |
 | `IBKR_GATEWAY_CONTAINER` | `fintwit-ibgateway` | Container the Re-login button restarts. The `ibgateway-control` proxy only allows this name, so change both together. |
+| `DOCKER_GID` | `999` | Group that owns the host's Docker socket, read by Docker Compose. `ibgateway-control` needs it to open the socket and exits at startup with `permission denied` if it is wrong. Find it with `stat -c %g /var/run/docker.sock`. |
 
 `/api/ibkr/status` reports a `state`: `ok` (syncing), `stale` (no sync for three
 intervals), `logged_out` (the gateway lost its IBKR session, usually because the
@@ -91,6 +94,37 @@ gateway's username logs the gateway out; a second IBKR username for the gateway
 The `ibgateway` container also honours `TWS_ACCEPT_INCOMING`, `TWS_SETTINGS_PATH`,
 `TWOFA_TIMEOUT_ACTION`, `RELOGIN_AFTER_TWOFA_TIMEOUT` and `AUTO_RESTART_TIME`; see
 [docker-compose.yml](../docker-compose.yml) for their defaults.
+
+### IBKR Flex Query
+
+The Gateway loses its session after IBKR's weekly reset until someone approves
+2FA. The Flex Web Service keeps trades, cash and account value flowing in the
+meantime, and fills in fills the Gateway missed (it only sees today's).
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `IBKR_FLEX_TOKEN` | — | Flex Web Service token (Client Portal: Settings, Account Settings, Flex Web Service). Keep it secret. |
+| `IBKR_FLEX_QUERY_ID` | — | Id of the Activity Flex Query to fetch. The sync runs when both are set, with or without `IBKR_ENABLED`. |
+| `IBKR_FLEX_INTERVAL` | `21600` | Seconds between fetches. IBKR builds the statement once a day, so more often gains nothing. |
+
+Create the query under Performance & Reports, Flex Queries, Activity Flex Query:
+
+- **Open Positions**: all fields, Summary level.
+- **Trades**: all fields, Execution level. The IB Execution ID is how the
+  sync skips fills the Gateway already stored.
+- **Cash Report**: all fields.
+- **Net Asset Value (NAV) in Base**: optional; gives the daily account value
+  behind `/api/ibkr/equity`.
+- Delivery: format XML. Period Last 365 Calendar Days imports a year of
+  history on the first fetch; shorter periods work too, since stored rows are
+  kept and duplicates skipped.
+
+Positions from the statement are as of its close. They only replace stored
+positions when the Gateway is not syncing and has nothing newer, and their
+marks count as stale, so the dashboard prices them from Yahoo when it can.
+`/api/ibkr/account` falls back to the latest statement while the Gateway is not
+syncing; those values carry `as_of` and `source: "flex"`. `/api/ibkr/status`
+has a `flex` block with the last fetch, its error and the statement date.
 
 ## Background workers
 
@@ -104,6 +138,9 @@ The `ibgateway` container also honours `TWS_ACCEPT_INCOMING`, `TWS_SETTINGS_PATH
 | `SEC_USER_AGENT` | `fintwit-web admin@example.com` | Sent to SEC EDGAR. SEC's fair-access policy asks for your name and a contact email (`"Jane Doe jane@example.com"`); www.sec.gov refuses requests without an email. |
 | `OPENFIGI_API_KEY` | — | Optional free OpenFIGI key: maps 100 CUSIPs per request instead of 10, so the first 13F build is faster. Answers are cached in the database either way. |
 | `MARKET_BREADTH_INTERVAL` | `1800` | Seconds between market breadth snapshots (one row per index per NYSE session, for the breadth trend chart on `/stocks`). |
+| `BREAKOUT_SCREEN_INTERVAL` | `21600` | Seconds between stage-2 breakout screens (`/stocks` widget, MCP `breakouts`). A pass reads a few hundred weekly Yahoo charts; `0` turns the screener off. |
+| `BREAKOUT_CANDIDATES` | `240` | How many names the TradingView pre-filter hands to the Yahoo weekly check per screen (min 20). More finds more breakouts at the cost of more Yahoo requests. |
+| `BREAKOUT_MIN_MARKET_CAP` | `1000000000` | Smallest market cap (USD) the breakout screener considers. |
 
 ## Integrations
 

@@ -20,6 +20,7 @@ import type { LucideIcon } from 'lucide-react'
 import AccessAllowlistPanel from './components/AccessAllowlistPanel'
 import AdvisorPanel from './components/AdvisorPanel'
 import BinanceGainersLosersWidget from './components/BinanceGainersLosersWidget'
+import BreakoutScreenerWidget from './components/BreakoutScreenerWidget'
 import CompanyNewsWidget from './components/CompanyNewsWidget'
 import CongressTradesWidget from './components/CongressTradesWidget'
 import FundHoldingsWidget from './components/FundHoldingsWidget'
@@ -74,6 +75,8 @@ import { useMentionFrequency } from './hooks/useMentionFrequency'
 import { useTraderCredibility } from './hooks/useTraderCredibility'
 import { usePortfolioTickers } from './hooks/usePortfolioTickers'
 import { useXStatus } from './hooks/useXStatus'
+import { useBackendStatus } from './hooks/useBackendStatus'
+import BackendStatusLine from './components/BackendStatusLine'
 import type { AssetKind, Tweet } from './types'
 import { hasChartSignal } from './utils/tweetSignals'
 
@@ -299,6 +302,7 @@ export default function App() {
     lastLoadedCount,
   } = useTweets('', 2000, 200, route === 'options', lookbackHours) // same-origin API (proxied in dev)
   const xStatus = useXStatus()
+  const backendStatus = useBackendStatus()
   const { status: ibkrStatus, positions: ibkrPositions, trades: ibkrTrades, account: ibkrAccount, loading: ibkrLoading, error: ibkrError, reload: reloadIbkr, relogin: reloginIbkr, reloginError: ibkrReloginError } = useIbkr()
   const { signa: signaConfigured, reddit: redditConfigured } = useIntegrationsStatus()
   const [tickerFilter, setTickerFilter] = useState<string | null>(null)
@@ -757,6 +761,7 @@ export default function App() {
                 <h1 className="text-2xl font-bold">fintwit-web</h1>
               </div>
               <p className="text-sm text-zinc-500">{activeSection.subtitle}</p>
+              <BackendStatusLine status={backendStatus} />
             </header>
 
             {route !== 'admin' && route !== 'advisor' && route !== 'signa' && route !== 'reddit' && route !== 'home' && route !== 'traders' && route !== 'movers' && route !== 'news' && route !== 'portfolio' && (
@@ -827,6 +832,11 @@ export default function App() {
                 <div className="sm:col-span-2 2xl:col-span-3">
                   <ErrorBoundary label="Market breadth">
                     <MarketBreadthWidget />
+                  </ErrorBoundary>
+                </div>
+                <div className="sm:col-span-2 2xl:col-span-3">
+                  <ErrorBoundary label="Stage 2 breakouts">
+                    <BreakoutScreenerWidget portfolioLookup={portfolioLookup} onTickerClick={onTickerSelect} />
                   </ErrorBoundary>
                 </div>
                 <ErrorBoundary label="StockTwits">

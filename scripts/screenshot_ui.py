@@ -72,6 +72,8 @@ def _portfolio_history(days: int = 120) -> dict:
             {
                 "t": stamp,
                 "value": round(value, 2),
+                "stock_value": round(value, 2),
+                "trade_proceeds": 0.0,
                 "cost_basis": cost_basis,
                 "pnl": round(value - cost_basis, 2),
                 "pnl_percent": round((value - cost_basis) / cost_basis * 100, 2),
@@ -89,6 +91,7 @@ def _portfolio_history(days: int = 120) -> dict:
         "range": "3M",
         "points": points,
         "cost_basis": cost_basis,
+        "trade_proceeds": 0.0,
         "start_value": start,
         "end_value": end,
         "change": round(end - start, 2),
@@ -335,6 +338,7 @@ def _empty_history() -> dict:
         "holdings": [],
         "points": [],
         "cost_basis": 0.0,
+        "trade_proceeds": 0.0,
         "start_value": None,
         "end_value": None,
         "change": None,
@@ -2434,6 +2438,261 @@ def _market_positioning() -> dict:
     }
 
 
+def _breakout_row(
+    symbol: str,
+    name: str,
+    industry: str,
+    close: float,
+    *,
+    week: str,
+    since: int,
+    base: int,
+    rs: float,
+    volume: float,
+    extension: float,
+    score: float | None,
+    failed: tuple[str, ...] = (),
+    flag_price: float | None = None,
+) -> dict:
+    return {
+        "symbol": symbol,
+        "name": name,
+        "sector": "Electronic Technology",
+        "industry": industry,
+        "close": close,
+        "breakout_week": week,
+        "weeks_since_breakout": since,
+        "base_weeks": base,
+        "stage": 2,
+        "price_vs_ma30w_percent": extension,
+        "mansfield_rs": rs,
+        "rs_rising_4w": rs > 0,
+        "volume_ratio": volume,
+        "strong_volume": volume >= 2.0,
+        "score": score,
+        "signal": not failed,
+        "failed": list(failed),
+        "status": "watch" if failed and flag_price is None else "breakout",
+        "flagged_at": "2026-11-03T13:00:00+00:00" if flag_price else None,
+        "flag_price": flag_price,
+        "last_close": close,
+        "return_since_flag_pct": (
+            round((close / flag_price - 1) * 100, 2) if flag_price else None
+        ),
+    }
+
+
+_BREAKOUT_CRITERIA = {
+    "fresh_weeks": 8,
+    "ma_weeks": 30,
+    "min_volume_ratio": 1.5,
+    "strong_volume_ratio": 2.0,
+    "min_mansfield": 0.0,
+    "max_extension_pct": 25.0,
+    "min_base_weeks": 6,
+}
+
+
+def _breakouts() -> dict:
+    """The /stocks breakout screener: a few names through every check, two
+    near misses, one of them on light volume."""
+    rows = [
+        (
+            "CRDO",
+            "Credo Technology",
+            "Semiconductors",
+            149.9,
+            "2026-10-13",
+            5,
+            22,
+            31.4,
+            3.1,
+            14.2,
+            81.3,
+            141.2,
+        ),
+        (
+            "HIMS",
+            "Hims & Hers Health",
+            "Pharmacies",
+            58.4,
+            "2026-10-20",
+            4,
+            31,
+            18.9,
+            2.4,
+            11.8,
+            66.0,
+            55.1,
+        ),
+        (
+            "TOST",
+            "Toast, Inc.",
+            "Packaged Software",
+            44.7,
+            "2026-10-27",
+            3,
+            18,
+            9.6,
+            1.9,
+            7.3,
+            54.9,
+            None,
+        ),
+        (
+            "ALK",
+            "Alaska Air Group",
+            "Airlines",
+            63.2,
+            "2026-10-06",
+            6,
+            40,
+            6.2,
+            1.7,
+            16.5,
+            37.4,
+            None,
+        ),
+    ]
+    breakouts = [
+        _breakout_row(
+            sym,
+            name,
+            ind,
+            close,
+            week=week,
+            since=since,
+            base=base,
+            rs=rs,
+            volume=vol,
+            extension=ext,
+            score=score,
+            flag_price=flag,
+        )
+        for sym, name, ind, close, week, since, base, rs, vol, ext, score, flag in rows
+    ]
+    watch = [
+        _breakout_row(
+            "DOCU",
+            "DocuSign",
+            "Packaged Software",
+            88.1,
+            week="2026-10-27",
+            since=3,
+            base=26,
+            rs=7.8,
+            volume=1.2,
+            extension=9.4,
+            score=None,
+            failed=("volume",),
+        ),
+        _breakout_row(
+            "RIVN",
+            "Rivian Automotive",
+            "Motor Vehicles",
+            17.9,
+            week="2026-10-20",
+            since=4,
+            base=48,
+            rs=-2.3,
+            volume=2.6,
+            extension=12.1,
+            score=None,
+            failed=("relative_strength",),
+        ),
+    ]
+    return {
+        "run": {
+            "id": 12,
+            "ran_at": "2026-11-09T12:00:00+00:00",
+            "as_of": "2026-11-09",
+            "universe": 240,
+            "evaluated": 231,
+            "breakouts": len(breakouts),
+            "watch": len(watch),
+        },
+        "breakouts": breakouts,
+        "watch": watch,
+        "criteria": _BREAKOUT_CRITERIA,
+    }
+
+
+def _breakout_history() -> dict:
+    signals = [
+        _breakout_row(
+            "CRDO",
+            "Credo Technology",
+            "Semiconductors",
+            149.9,
+            week="2026-10-13",
+            since=5,
+            base=22,
+            rs=31.4,
+            volume=3.1,
+            extension=14.2,
+            score=81.3,
+            flag_price=141.2,
+        ),
+        _breakout_row(
+            "HIMS",
+            "Hims & Hers Health",
+            "Pharmacies",
+            58.4,
+            week="2026-10-20",
+            since=4,
+            base=31,
+            rs=18.9,
+            volume=2.4,
+            extension=11.8,
+            score=66.0,
+            flag_price=55.1,
+        ),
+        _breakout_row(
+            "ONON",
+            "On Holding",
+            "Apparel/Footwear",
+            47.3,
+            week="2026-09-22",
+            since=8,
+            base=19,
+            rs=4.1,
+            volume=1.8,
+            extension=3.2,
+            score=None,
+            failed=("fresh",),
+            flag_price=51.6,
+        ),
+    ]
+    returns = [s["return_since_flag_pct"] for s in signals]
+    return {
+        "days": 180,
+        "summary": {
+            "flagged": len(signals),
+            "with_return": len(returns),
+            "avg_return_pct": round(sum(returns) / len(returns), 2),
+            "win_rate_pct": round(100 * sum(r > 0 for r in returns) / len(returns), 1),
+        },
+        "signals": signals,
+    }
+
+
+def _empty_breakouts() -> dict:
+    return {"run": None, "breakouts": [], "watch": [], "criteria": _BREAKOUT_CRITERIA}
+
+
+def _empty_breakout_history() -> dict:
+    return {
+        "days": 180,
+        "summary": {
+            "flagged": 0,
+            "with_return": 0,
+            "avg_return_pct": None,
+            "win_rate_pct": None,
+        },
+        "signals": [],
+    }
+
+
 def _market_breadth() -> dict:
     """Index breadth shaped like `get_market_breadth`: the real session of 2026-10-16."""
     from app.services.market_breadth_service import read_breadth
@@ -3590,6 +3849,98 @@ def _paper_position(
     }
 
 
+def _advisor_backtest() -> dict:
+    """A finished backtest, computed by the real engine on made-up prices:
+    a run-up and a sell-off for the momentum names the followed accounts
+    like, a steadier climb for the rest."""
+    import math
+    from datetime import date, timedelta
+
+    from app.services.backtest import BENCHMARK, Series, Signal, build_report
+
+    days: list[date] = []
+    day = date(2023, 11, 1)
+    while day <= date(2026, 11, 6):
+        if day.weekday() < 5:
+            days.append(day)
+        day += timedelta(days=1)
+
+    def path(seed: int, drift: float, swing: float, crash: float) -> list[float]:
+        price, out = 50.0 + seed * 7, []
+        for i in range(len(days)):
+            move = drift + swing * math.sin(i / (17 + seed * 3)) / 100
+            if i > len(days) - 45:
+                move -= crash / 100  # the late selloff
+            price *= 1 + move
+            out.append(round(price, 2))
+        return out
+
+    specs = {
+        BENCHMARK: (0, 0.0005, 0.4, 0.05),
+        "NVDA": (1, 0.0016, 1.4, 0.55),
+        "AMD": (2, 0.0014, 1.6, 0.6),
+        "PLTR": (3, 0.0018, 1.8, 0.35),
+        "CRWD": (4, 0.0009, 0.9, 0.1),
+        "COST": (5, 0.0006, 0.5, -0.05),
+        "LLY": (6, 0.0008, 0.7, 0.0),
+        "HOOD": (7, 0.0017, 2.0, 0.45),
+    }
+    series = {
+        sym: Series(
+            sym,
+            [{"t": d.isoformat(), "close": c} for d, c in zip(days, path(*spec))],
+        )
+        for sym, spec in specs.items()
+    }
+    plan = [
+        ("NVDA", "kpak82", 0),
+        ("AMD", "srxtrades", 2),
+        ("PLTR", "amitisinvesting", 4),
+        ("HOOD", "dekmartrades", 6),
+        ("CRWD", "feroceresearch", 9),
+        ("COST", "pelositracker", 3),
+        ("LLY", "pelositracker", 12),
+        ("COST", "bigcheds", 15),
+        ("NVDA", "unusual_whales", 18),
+        ("AMD", "kpak82", 22),
+        ("LLY", "bigcheds", 25),
+        ("CRWD", "chandlertrading", 28),
+        ("PLTR", "srxtrades", 30),
+        ("HOOD", "amitisinvesting", 33),
+    ]
+    start = len(days) - 46
+    signals = []
+    for n, (sym, account, offset) in enumerate(plan * 3):
+        i = start - 20 + offset + (n // len(plan)) * 9
+        signals.append(
+            Signal(sym, account, days[i], "bullish", series[sym].closes[i], 0.9)
+        )
+        signals.append(
+            Signal(
+                sym,
+                account,
+                days[i] - timedelta(days=40),
+                "bullish",
+                series[sym].closes[i - 28],
+                0.8,
+            )
+        )
+    followed = [
+        "kpak82",
+        "srxtrades",
+        "amitisinvesting",
+        "dekmartrades",
+        "feroceresearch",
+        "chandlertrading",
+        "shardib2",
+    ]
+    report = build_report(signals, series, followed)
+    report.update(
+        computed_at="2026-11-09T17:05:00+00:00", took_seconds=74.2, symbols_missing=3
+    )
+    return {"status": "ready", "error": None, "result": report}
+
+
 def _advisor_paper() -> dict:
     from app.services.advisor import PAPER_STRATEGIES
 
@@ -3621,6 +3972,10 @@ def _advisor_paper() -> dict:
         "extreme_fear": ([], {"7": bucket(0, 0, None), "30": bucket(0, 0, None)}),
         "call_flow": (
             [_paper_position(29, "AMD", 236.0, 229.8, "2026-10-17", 6)],
+            {"7": bucket(0, 0, None), "30": bucket(0, 0, None)},
+        ),
+        "stage2_breakout": (
+            [_paper_position(41, "CRDO", 141.2, 149.9, "2026-11-03", 6)],
             {"7": bucket(0, 0, None), "30": bucket(0, 0, None)},
         ),
     }
@@ -4519,6 +4874,20 @@ def fixtures_for(scenario: str) -> dict[str, object]:
             },
         }
 
+    if scenario == "backend-restarting":
+        # The kernel keeps killing the backend for memory: the header line
+        # turns amber, which nothing else on the page would reveal.
+        healthy = fixtures_for("loaded")
+        return {
+            **healthy,
+            "/api/backend/status": {
+                "started_at": "2026-01-01T16:23:08Z",
+                "unexpected_restarts_24h": 4,
+                "last_unexpected_restart": "2026-01-01T16:22:06Z",
+                "peak_memory_mb": 6758.0,
+            },
+        }
+
     if scenario == "empty":
         return {
             "/api/portfolio/history": _empty_history(),
@@ -4556,6 +4925,9 @@ def fixtures_for(scenario: str) -> dict[str, object]:
             # Longer fragment first, as with gamma exposure above.
             "/api/market/breadth/history": {"universe": "spx", "points": []},
             "/api/market/breadth": _empty_market_breadth(),
+            # Longer fragment first, as with gamma exposure above.
+            "/api/stocks/breakouts/history": _empty_breakout_history(),
+            "/api/stocks/breakouts": _empty_breakouts(),
             "/api/options/put-call": _empty_put_call_ratios(),
             "/api/market/world-indices": _empty_world_indices(),
             "/api/news/company": _empty_company_news(),
@@ -4573,6 +4945,7 @@ def fixtures_for(scenario: str) -> dict[str, object]:
             },
             "/api/advisor/scorecard": {"total_calls": 0, "horizons": {}},
             "/api/advisor/paper": {"strategies": []},
+            "/api/advisor/backtest": {"status": "idle", "error": None, "result": None},
             "/api/overview/trend-summary": _empty_trend_summary(),
             # Reached via a `/traders/<handle>` deep link; the panel reads
             # `.recent_calls`/`.tickers` off it.
@@ -4587,6 +4960,12 @@ def fixtures_for(scenario: str) -> dict[str, object]:
                 "relogin_available": False,
                 "last_sync": None,
                 "last_error": None,
+            },
+            "/api/backend/status": {
+                "started_at": "2026-01-01T00:00:00Z",
+                "unexpected_restarts_24h": 0,
+                "last_unexpected_restart": None,
+                "peak_memory_mb": None,
             },
             # A first-time visitor has no X session configured yet, so the
             # timeline shows the "X timeline not connected" notice.
@@ -4636,6 +5015,12 @@ def fixtures_for(scenario: str) -> dict[str, object]:
         "/api/ibkr/account": {},
         "/api/fx/rates": _fx_rates(),
         "/api/x/status": {"state": "ok", "source": "cookies", "detail": None},
+        "/api/backend/status": {
+            "started_at": "2026-01-01T00:00:00Z",
+            "unexpected_restarts_24h": 0,
+            "last_unexpected_restart": None,
+            "peak_memory_mb": 2150.0,
+        },
         "/api/ibkr/status": {
             "configured": True,
             "connected": True,
@@ -4872,6 +5257,8 @@ def fixtures_for(scenario: str) -> dict[str, object]:
         "/api/market/positioning": _market_positioning(),
         "/api/market/breadth/history": _market_breadth_history(),
         "/api/market/breadth": _market_breadth(),
+        "/api/stocks/breakouts/history": _breakout_history(),
+        "/api/stocks/breakouts": _breakouts(),
         "/api/options/put-call": _put_call_ratios(),
         "/api/market/world-indices": _world_indices(),
         # Company news (stocks route).
@@ -4905,12 +5292,20 @@ def fixtures_for(scenario: str) -> dict[str, object]:
         "/api/advisor/runs": _advisor_runs(),
         "/api/advisor/scorecard": _advisor_scorecard(),
         "/api/advisor/paper": _advisor_paper(),
+        "/api/advisor/backtest": _advisor_backtest(),
     }
 
 
 # `loading` never answers /api/**, so every widget and the timeline stay on
 # their loading state: what a visitor sees while the backend is still busy.
-SCENARIOS = ("loaded", "empty", "broken", "loading", "ibkr-logged-out")
+SCENARIOS = (
+    "loaded",
+    "empty",
+    "broken",
+    "loading",
+    "ibkr-logged-out",
+    "backend-restarting",
+)
 
 
 # ---------------------------------------------------------------------------

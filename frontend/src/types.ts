@@ -906,7 +906,13 @@ export type PortfolioHistoryRange =
 
 export type PortfolioHistoryPoint = {
   t: string;
+  /** `stock_value` + `trade_proceeds`, so buying or selling leaves it flat. */
   value: number;
+  /** Market value of the positions held at this point. */
+  stock_value: number;
+  /** Net cash from trades since the first snapshot: sales minus buys. */
+  trade_proceeds: number;
+  /** Capital at the first snapshot, so `pnl` includes realised gains. */
   cost_basis: number;
   pnl: number;
   pnl_percent: number;
@@ -922,6 +928,8 @@ export type PortfolioHistory = {
   totals?: PortfolioTotals;
   points: PortfolioHistoryPoint[];
   cost_basis: number;
+  /** Net cash from trades as of now. */
+  trade_proceeds: number;
   start_value: number | null;
   end_value: number | null;
   change: number | null;
@@ -1416,6 +1424,9 @@ export type IbkrTrade = {
 export type IbkrAccountValue = {
   value: number;
   currency: string;
+  // Set when the value comes from the last Flex statement, not the Gateway.
+  as_of?: string;
+  source?: 'flex';
 };
 
 export type IbkrAccountSummary = {
@@ -1758,6 +1769,13 @@ export type XStreamState =
   | "auth_failed"
   | "error"
   | "stalled";
+
+export interface BackendStatus {
+  started_at: string | null;
+  unexpected_restarts_24h: number;
+  last_unexpected_restart: string | null;
+  peak_memory_mb: number | null;
+}
 
 export type XStreamStatus = {
   state: XStreamState;
@@ -2213,3 +2231,175 @@ export type DarkPool = {
   to: string | null;
   largest: { price: number; size: number | null; notional: number; at: string | null }[];
 };
+
+// Stage-2 breakout screener (/api/stocks/breakouts, app/services/breakout_screener.py)
+export type BreakoutCheck =
+  | 'stage_2'
+  | 'fresh'
+  | 'from_base'
+  | 'relative_strength'
+  | 'rs_rising'
+  | 'volume'
+  | 'not_extended'
+
+export type Breakout = {
+  symbol: string
+  name: string | null
+  sector: string | null
+  industry: string | null
+  close: number | null
+  breakout_week: string
+  weeks_since_breakout: number | null
+  base_weeks: number | null
+  price_vs_ma30w_percent: number | null
+  mansfield_rs: number | null
+  rs_rising_4w: boolean | null
+  volume_ratio: number | null
+  strong_volume: boolean
+  score: number | null
+  signal: boolean
+  failed: BreakoutCheck[]
+  status: 'breakout' | 'watch'
+  flagged_at: string | null
+  flag_price: number | null
+  last_close: number | null
+  return_since_flag_pct: number | null
+}
+
+export type BreakoutRun = {
+  id: number
+  ran_at: string | null
+  as_of: string | null
+  universe: number
+  evaluated: number
+  breakouts: number
+  watch: number
+}
+
+export type BreakoutCriteria = {
+  fresh_weeks: number
+  ma_weeks: number
+  min_volume_ratio: number
+  strong_volume_ratio: number
+  min_mansfield: number
+  max_extension_pct: number
+  min_base_weeks: number
+}
+
+export type BreakoutScreen = {
+  run: BreakoutRun | null
+  breakouts: Breakout[]
+  watch: Breakout[]
+  criteria: BreakoutCriteria | null
+}
+
+export type BreakoutHistory = {
+  days: number
+  summary: {
+    flagged: number
+    with_return: number
+    avg_return_pct: number | null
+    win_rate_pct: number | null
+  }
+  signals: Breakout[]
+}
+
+// ---- Advisor backtest (/api/advisor/backtest) ----
+
+export interface BacktestTradeStats {
+  trades: number;
+  win_rate: number | null;
+  avg_return_pct: number | null;
+  median_return_pct: number | null;
+  avg_win_pct: number | null;
+  avg_loss_pct: number | null;
+}
+
+export interface BacktestTrade {
+  symbol: string;
+  accounts: string[];
+  entry_day: string;
+  entry_price: number;
+  exit_day: string | null;
+  exit_reason: string;
+  rules_hit: string[];
+  return_pct: number;
+  days_held: number;
+  cost: number;
+}
+
+export interface BacktestVariant extends BacktestTradeStats {
+  key: string;
+  label: string;
+  group: 'baseline' | 'accounts' | 'entry' | 'exit' | 'sizing';
+  final_equity: number;
+  return_pct: number;
+  max_drawdown_pct: number;
+  avg_invested_pct: number;
+  open_positions: number;
+  skipped: Record<string, number>;
+  exits: Record<string, BacktestTradeStats>;
+  accounts: Record<string, BacktestTradeStats>;
+  curve: { t: string; equity: number }[];
+  trade_log?: BacktestTrade[];
+}
+
+export interface BacktestAccountWindow {
+  signals: number;
+  hit_rate: number;
+  avg_return_pct: number;
+  avg_excess_pct: number;
+  beat_spy_rate: number;
+}
+
+export interface BacktestAccount {
+  account: string;
+  followed: boolean;
+  d5: BacktestAccountWindow | null;
+  d20: BacktestAccountWindow | null;
+}
+
+export interface BacktestExitRow {
+  key: string;
+  label: string;
+  trades: number;
+  avg_return_pct: number;
+  median_return_pct: number;
+  win_rate: number;
+  avg_days_held: number;
+  return_per_year_held_pct: number;
+  worst_pct: number;
+  p10_pct: number;
+  still_open: number;
+  exits: Record<string, number>;
+}
+
+export interface BacktestReport {
+  window: { start: string; end: string } | null;
+  benchmark?: { symbol: string; return_pct: number | null };
+  signals: number;
+  signals_priced?: number;
+  accounts_seen?: number;
+  symbols_priced?: number;
+  symbols_missing?: number;
+  followed?: string[];
+  variants: BacktestVariant[];
+  accounts: BacktestAccount[];
+  exit_study: {
+    entries: number;
+    symbols: number;
+    first_entry: string | null;
+    last_entry: string | null;
+    trend_filter: string;
+    rows: BacktestExitRow[];
+  } | null;
+  assumptions: string[];
+  computed_at?: string;
+  took_seconds?: number;
+}
+
+export interface BacktestStatus {
+  status: 'idle' | 'running' | 'ready' | 'error';
+  error: string | null;
+  result: BacktestReport | null;
+}
