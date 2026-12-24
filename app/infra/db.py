@@ -515,6 +515,9 @@ class RedditTrendRunRow(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     captured_at: Mapped[DateTime] = mapped_column(DateTime, index=True)
+    source: Mapped[dict] = mapped_column(
+        JSON().with_variant(SQLITE_JSON, "sqlite"), nullable=True
+    )
     window_hours: Mapped[float] = mapped_column(Float)
     baseline_hours: Mapped[float] = mapped_column(Float)
     subreddits: Mapped[list] = mapped_column(JSON().with_variant(SQLITE_JSON, "sqlite"))

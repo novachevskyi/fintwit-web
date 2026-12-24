@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { useAdvisor } from '../hooks/useAdvisor'
+import ChatGPTAdvisor from './ChatGPTAdvisor'
 import type {
   AdvisorAction,
   AdvisorCall,
@@ -85,7 +86,7 @@ function Scorecard({ scorecard }: { scorecard: AdvisorScorecard | null }) {
     <section className={card}>
       <h2 className={heading}>Scorecard</h2>
       <p className="mt-1 text-xs text-zinc-500">
-        Hit rate and average return of following Claude&apos;s buy, add, trim and sell calls.
+        Hit rate and average return of following the advisor&apos;s buy, add, trim and sell calls.
         {scorecard ? ` ${scorecard.total_calls} call${scorecard.total_calls === 1 ? '' : 's'} logged.` : ''}
       </p>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -167,7 +168,7 @@ function PaperStrategies({
     <section className={card}>
       <h2 className={heading}>Paper strategies</h2>
       <p className="mt-1 text-xs text-zinc-500">
-        Rule-based strategies Claude trades on paper during each check, with the same money in every position. None of
+        Rule-based strategies the advisor tracks on paper during each check, with the same money in every position. None of
         this is advice to you; a strategy earns that once it beats the rest here.
       </p>
       <div className="mt-3 overflow-x-auto">
@@ -293,7 +294,7 @@ function StrategyForm({
     <section className={card}>
       <h2 className={heading}>Your strategy</h2>
       <p className="mt-1 text-xs text-zinc-500">
-        Claude reads these rules on every market check and names the rule behind each suggestion. Only you can
+        the advisor reads these rules on every market check and names the rule behind each suggestion. Only you can
         change them.
       </p>
       <form className="mt-3 grid gap-3" onSubmit={onSubmit}>
@@ -328,12 +329,12 @@ function StrategyForm({
             className={inputClass}
           />
           <span className="font-normal">
-            When one of them posts about a ticker, Claude checks its fundamentals and technicals and suggests it only
+            When one of them posts about a ticker, the advisor checks its fundamentals and technicals and suggests it only
             if both look good.
           </span>
         </div>
         <fieldset className="grid gap-1 text-xs font-medium text-zinc-500">
-          <legend>Posts Claude reads</legend>
+          <legend>Posts the advisor reads</legend>
           <div className="flex flex-wrap gap-3 font-normal text-zinc-700 dark:text-zinc-300">
             {FEED_MARKETS.map(({ key, label }) => (
               <label key={key} className="flex items-center gap-1.5">
@@ -381,7 +382,7 @@ function StrategyForm({
               ))}
             </select>
           </div>
-          <span className="font-normal">Claude uses this to size buy ideas. Leave it empty to skip sizing.</span>
+          <span className="font-normal">the advisor uses this to size buy ideas. Leave it empty to skip sizing.</span>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <button
@@ -442,7 +443,7 @@ function Journal({ calls, onTickerClick }: { calls: AdvisorCall[]; onTickerClick
     <section className={card}>
       <h2 className={heading}>Decision journal</h2>
       <p className="mt-1 text-xs text-zinc-500">
-        Every suggestion Claude made during a market check, priced when it was made and graded after 7 and 30 days.
+        Every suggestion the advisor made during a market check, priced when it was made and graded after 7 and 30 days.
       </p>
       {calls.length === 0 ? (
         <p className="mt-4 text-sm text-zinc-500">
@@ -508,7 +509,7 @@ function Journal({ calls, onTickerClick }: { calls: AdvisorCall[]; onTickerClick
 }
 
 export default function AdvisorPanel({ onTickerClick }: { onTickerClick?: (ticker: string) => void }) {
-  const { strategy, calls, runs, scorecard, paper, loading, error, saveStrategy } = useAdvisor()
+  const { strategy, calls, runs, scorecard, paper, loading, error, saveStrategy, reload } = useAdvisor()
 
   if (loading) {
     return <section className={`${card} h-40 animate-pulse`} aria-label="Loading advisor" />
@@ -523,6 +524,7 @@ export default function AdvisorPanel({ onTickerClick }: { onTickerClick?: (ticke
 
   return (
     <>
+      <ChatGPTAdvisor onComplete={() => void reload()} />
       <Scorecard scorecard={scorecard} />
       <PaperStrategies portfolios={paper} onTickerClick={onTickerClick} />
       <RecentChecks runs={runs} />

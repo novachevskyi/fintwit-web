@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
-import type { SectorPerformance, SectorOverviewResponse, SpyHeatmapDateRange } from '../types'
+import type { HeatmapMetadata, SectorPerformance, SectorOverviewResponse, SpyHeatmapDateRange } from '../types'
 
 export function useSectorOverview(range: SpyHeatmapDateRange = 'one_day') {
   const [data, setData] = useState<SectorPerformance[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
+  const [metadata, setMetadata] = useState<HeatmapMetadata>({})
 
   useEffect(() => {
     const controller = new AbortController()
@@ -19,6 +20,7 @@ export function useSectorOverview(range: SpyHeatmapDateRange = 'one_day') {
       })
       .then((payload) => {
         setData(Array.isArray(payload?.sectors) ? payload.sectors : [])
+        setMetadata({ source: payload.source, as_of: payload.as_of, stale: payload.stale })
       })
       .catch((err) => {
         if (err.name === 'AbortError') return
@@ -31,5 +33,5 @@ export function useSectorOverview(range: SpyHeatmapDateRange = 'one_day') {
     return () => controller.abort()
   }, [range])
 
-  return { data, loading, error }
+  return { data, loading, error, metadata }
 }

@@ -395,6 +395,58 @@ async def test_classify_eurusd_pair_uses_local_forex_override():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("symbol", "canonical", "lookup", "kind"),
+    [
+        ("EUR/USD", "EURUSD", "EURUSD=X", "FOREX"),
+        ("USDJPY=X", "USDJPY", "USDJPY=X", "FOREX"),
+        ("USDCNH", "USDCNH", "USDCNH=X", "FOREX"),
+        ("XAUUSD", "XAUUSD", "XAUUSD=X", "FOREX"),
+        ("ES_F", "ES", "ES=F", "FUTURE"),
+        ("NQ=F", "NQ", "NQ=F", "FUTURE"),
+        ("CL_F", "CL=F", "CL=F", "FUTURE"),
+        ("NG_F", "NG=F", "NG=F", "FUTURE"),
+        ("GC_F", "GC=F", "GC=F", "FUTURE"),
+        ("ZN_F", "ZN=F", "ZN=F", "FUTURE"),
+        ("MNQ_F", "MNQ=F", "MNQ=F", "FUTURE"),
+    ],
+)
+async def test_recognized_alias_uses_the_correct_price_instrument(
+    symbol, canonical, lookup, kind
+):
+    enricher = AssetEnricher()
+    with patch.object(enricher._cls, "classify_async", return_value=[]) as classifier:
+        result = await enricher.classify([symbol])
+    classifier.assert_not_called()
+    assert result[0]["symbol"] == canonical
+    assert result[0]["kind"] == kind
+    assert result[0]["yahoo_lookup"] == lookup
+
+
+@pytest.mark.asyncio
+async def test_crude_futures_and_colgate_stock_keep_separate_prices():
+    enricher = AssetEnricher()
+    with patch.object(
+        enricher._cls,
+        "classify_async",
+        return_value=[
+            {
+                "ticker": "CL",
+                "category": "EQUITY",
+                "name": "Colgate-Palmolive",
+                "yahoo_lookup": "CL",
+            }
+        ],
+    ) as classifier:
+        result = await enricher.classify(["CL_F", "CL"])
+    classifier.assert_awaited_once_with(["CL"])
+    assert [(a["symbol"], a["kind"], a["yahoo_lookup"]) for a in result] == [
+        ("CL=F", "FUTURE", "CL=F"),
+        ("CL", "EQUITY", "CL"),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_classify_usoil_uses_local_commodity_override():
     enricher = AssetEnricher()
     with patch.object(enricher._cls, "classify_async", return_value=[]) as mock_cls:

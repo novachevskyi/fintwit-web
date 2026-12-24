@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useSectorOverview } from '../hooks/useSectorOverview'
+import HeatmapSourceNotice from './HeatmapSourceNotice'
 import type { SectorPerformance, SectorSubsectorPerformance, SpyHeatmapDateRange } from '../types'
 import { getSectorStyle } from '../utils/sectorStyle'
 
@@ -129,7 +130,7 @@ function SectorRow({ sector }: { sector: SectorPerformance }) {
 
 export default function SectorOverviewWidget() {
   const [range, setRange] = useState<SpyHeatmapDateRange>('one_day')
-  const { data, loading, error } = useSectorOverview(range)
+  const { data, loading, error, metadata } = useSectorOverview(range)
 
   return (
     <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
@@ -161,6 +162,7 @@ export default function SectorOverviewWidget() {
         </div>
       </div>
 
+      {!loading && !error && <HeatmapSourceNotice {...metadata} />}
       {loading ? (
         <div className="space-y-2">
           {Array.from({ length: 6 }).map((_, idx) => (

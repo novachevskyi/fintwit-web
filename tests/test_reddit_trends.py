@@ -106,6 +106,16 @@ def _reset_service():
 
 class TestRepo:
     @pytest.mark.asyncio
+    async def test_source_metadata_survives_restart(self, reddit_trend_repo):
+        source = {
+            "provider": "arctic_shift",
+            "comparison_available": False,
+            "warnings": ["Partial coverage"],
+        }
+        await reddit_trend_repo.save_report(make_report(source=source))
+        assert (await reddit_trend_repo.latest_run())["source"] == source
+
+    @pytest.mark.asyncio
     async def test_save_and_read_back_a_run(self, reddit_trend_repo):
         await reddit_trend_repo.save_report(make_report())
 
@@ -348,7 +358,7 @@ class TestWorkerStatus:
 
         status = worker_status()
         assert status["state"] == "empty"
-        assert "REDDIT_CLIENT_ID" in status["last_error"]
+        assert "source status notice" in status["last_error"]
 
     @pytest.mark.asyncio
     async def test_a_missing_package_reads_unavailable(self, reddit_trend_repo):
@@ -454,6 +464,22 @@ def fake_package(monkeypatch):
 
 
 class TestServiceDelegation:
+    @pytest.mark.asyncio
+    async def test_partial_archive_withholds_comparison_claims(self, monkeypatch):
+        fake_package(monkeypatch)
+        monkeypatch.setenv("REDDIT_SOURCE", "arctic_shift")
+        built = service._load_service()
+        built.client.last_source = {
+            "provider": "arctic_shift",
+            "comparison_available": False,
+        }
+        report = await service.fetch_trend_report(["stocks"])
+        assert report["source"]["provider"] == "arctic_shift"
+        assert report["emerging"] == report["rising"] == report["fading"] == []
+        assert all(
+            t["momentum"] == 0 and t["change_ratio"] is None for t in report["tickers"]
+        )
+
     @pytest.mark.asyncio
     async def test_fetch_trend_report_passes_the_window_through(self, monkeypatch):
         fake_package(monkeypatch)

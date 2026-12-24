@@ -1,4 +1,4 @@
-"""Background worker that records SPY's dealer gamma exposure on an interval (issue #85).
+"""Background worker that records a symbol's gamma exposure on an interval.
 
 Open interest barely moves intraday, but spot does — and spot is what decides
 which side of the zero-gamma flip point the market sits on. Storing a

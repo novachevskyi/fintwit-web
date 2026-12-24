@@ -1,0 +1,4 @@
+Authentication adapted from TauricResearch/TradingAgents, Apache-2.0.
+Reference: commit 36479ae1fad3b786716713122d0e52ee0b47273f.
+Modified for Fintwit Web: independent registration, Windows DPAPI storage, and local launchers.
+https://developers.openai.com/siwc/token-sharing-open-source

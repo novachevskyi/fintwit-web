@@ -844,6 +844,7 @@ def _reddit_run_row_to_dict(r: RedditTrendRunRow) -> dict:
     return {
         "id": r.id,
         "captured_at": _iso_utc(r.captured_at),
+        "source": r.source or {},
         "window_hours": r.window_hours,
         "baseline_hours": r.baseline_hours,
         "subreddits": r.subreddits or [],
@@ -878,6 +879,7 @@ class RedditTrendRepo:
             async with s.begin():
                 run = RedditTrendRunRow(
                     captured_at=captured_at,
+                    source=report.get("source") or {},
                     window_hours=float(report.get("window_hours") or 0.0),
                     baseline_hours=float(report.get("baseline_hours") or 0.0),
                     subreddits=list(report.get("subreddits") or []),

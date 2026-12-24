@@ -43,6 +43,25 @@ describe('EarningsResultsWidget', () => {
     mockUseEarningsResults.mockReset()
   })
 
+  it('labels partial fallback results and stale snapshots', () => {
+    mockUseEarningsResults.mockReturnValue({ data: {
+      ...DATA, source: 'tradingview', failed_dates: ['2026-10-12'], stale_dates: ['2026-10-13'], as_of: '2026-10-13T10:00:00Z',
+    }, loading: false, error: false })
+    render(<EarningsResultsWidget />)
+    expect(screen.getByText(/TradingView.*US-listed/)).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Totals cover available reports only')
+    expect(screen.getByRole('status')).toHaveTextContent('Showing saved data')
+  })
+
+  it('does not claim nobody reported when some dates are unavailable', () => {
+    mockUseEarningsResults.mockReturnValue({ data: {
+      ...DATA, results: [], failed_dates: ['2026-10-12'], summary: { reported: 0, beat: 0, miss: 0, inline: 0 },
+    }, loading: false, error: false })
+    render(<EarningsResultsWidget />)
+    expect(screen.getByText('No reported results are available for the loaded dates.')).toBeInTheDocument()
+    expect(screen.queryByText('No companies have reported in this window yet.')).not.toBeInTheDocument()
+  })
+
   it('lists reported EPS against the estimate with the surprise and outcome', () => {
     mockUseEarningsResults.mockReturnValue({ data: DATA, loading: false, error: false })
     render(<EarningsResultsWidget />)

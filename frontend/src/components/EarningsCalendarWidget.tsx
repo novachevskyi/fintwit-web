@@ -4,6 +4,7 @@ import type { EarningsRow } from '../types'
 import type { PortfolioTickerLookup } from '../hooks/usePortfolioTickers'
 import { PortfolioTickerBadge } from './PortfolioTickerBadge'
 import { formatEpsValue, surpriseClass } from './EarningsResultsWidget'
+import EarningsSourceNotice from './EarningsSourceNotice'
 
 const ROWS_PER_DAY = 6
 
@@ -26,9 +27,9 @@ function formatMarketCap(value: number | null): string | null {
   return `$${value.toFixed(0)}`
 }
 
-function formatEps(value: number | null): string | null {
+function formatEps(value: number | null, currency: string | null | undefined): string | null {
   if (value === null) return null
-  return `${value >= 0 ? '' : '-'}$${Math.abs(value).toFixed(2)} est.`
+  return `${formatEpsValue(value, currency)} est.`
 }
 
 interface RowProps {
@@ -38,7 +39,7 @@ interface RowProps {
 
 function EarningsRowItem({ row, portfolioLookup }: RowProps) {
   const marketCapLabel = formatMarketCap(row.market_cap)
-  const epsLabel = formatEps(row.eps_forecast)
+  const epsLabel = formatEps(row.eps_forecast, row.eps_currency)
 
   return (
     <li className="flex items-center justify-between gap-2 py-1 text-xs">
@@ -56,10 +57,10 @@ function EarningsRowItem({ row, portfolioLookup }: RowProps) {
         // Already reported today: show the actual, coloured by the surprise.
         <span
           className={`flex shrink-0 items-center gap-1 font-mono text-[11px] ${surpriseClass(row.surprise_pct)}`}
-          title={`Reported ${formatEpsValue(row.eps_actual)} vs ${formatEpsValue(row.eps_forecast)} est.`}
+          title={`Reported ${formatEpsValue(row.eps_actual, row.eps_currency)} vs ${formatEpsValue(row.eps_forecast, row.eps_currency)} est.`}
         >
           {row.session_emoji ?? ''}
-          {formatEpsValue(row.eps_actual)} act.
+          {formatEpsValue(row.eps_actual, row.eps_currency)} act.
         </span>
       ) : (
         <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
@@ -95,6 +96,7 @@ export default function EarningsCalendarWidget({ days = 7, portfolioLookup }: Pr
         </span>
       </div>
 
+      {!loading && !error && <EarningsSourceNotice {...data} />}
       {loading ? (
         <div className="flex gap-3 overflow-hidden">
           {Array.from({ length: 4 }).map((_, i) => (
@@ -121,7 +123,9 @@ export default function EarningsCalendarWidget({ days = 7, portfolioLookup }: Pr
                     <span className="text-[10px] text-zinc-500">{day.count}</span>
                   )}
                 </div>
-                {day.rows.length === 0 ? (
+                {data.failed_dates?.includes(day.date) ? (
+                  <p className="text-[11px] text-amber-600 dark:text-amber-400">Data unavailable for this date</p>
+                ) : day.rows.length === 0 ? (
                   <p className="text-[11px] text-zinc-500">No major earnings</p>
                 ) : (
                   <ul className="divide-y divide-zinc-100 dark:divide-zinc-900">
@@ -130,9 +134,9 @@ export default function EarningsCalendarWidget({ days = 7, portfolioLookup }: Pr
                     ))}
                   </ul>
                 )}
-                {day.rows.length > ROWS_PER_DAY && (
+                {day.count > ROWS_PER_DAY && (
                   <p className="mt-1 font-mono text-[10px] text-zinc-500">
-                    +{day.rows.length - ROWS_PER_DAY} more
+                    +{day.count - Math.min(day.rows.length, ROWS_PER_DAY)} more
                   </p>
                 )}
               </div>

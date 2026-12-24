@@ -51,6 +51,15 @@ beforeEach(() => {
 })
 
 describe('SectorOverviewWidget', () => {
+  it('labels fallback results and warns when the shared snapshot is stale', async () => {
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({
+      ...samplePayload, source: 'tradingview', stale: true, as_of: '2026-11-16T10:00:00Z',
+    }) } as Response)
+    render(<SectorOverviewWidget />)
+    await waitFor(() => expect(screen.getByText('Technology')).toBeInTheDocument())
+    expect(screen.getByRole('status')).toHaveTextContent(/TradingView.*Showing saved data/)
+  })
+
   it('renders sector rows from the API payload', async () => {
     render(<SectorOverviewWidget />)
 

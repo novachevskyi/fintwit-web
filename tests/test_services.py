@@ -18,7 +18,10 @@ from app.services.reddit_service import get_reddit_hot_posts, is_valid_subreddit
 
 
 @pytest.fixture(autouse=True)
-def _reset_service_caches():
+def _reset_service_caches(monkeypatch):
+    # These tests exercise the retained Reddit API/listing client. Archive
+    # collection is covered separately using a MockTransport, without network.
+    monkeypatch.setenv("REDDIT_SOURCE", "reddit")
     reset_market_hours_cache = getattr(
         market_hours_service, "_reset_cache_for_tests", None
     )

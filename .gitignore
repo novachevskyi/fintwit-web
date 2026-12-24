@@ -189,3 +189,9 @@ cython_debug/
 #.idea/
 fintwit-web.code-workspace
 artifacts/
+
+# Local Windows installation
+.local/
+.cache/
+.venv/
+logs/

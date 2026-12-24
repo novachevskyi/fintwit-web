@@ -1,4 +1,5 @@
 import time
+from dataclasses import replace
 from datetime import date, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -12,6 +13,9 @@ from app.services import earnings_service
 def _clear_cache(monkeypatch):
     earnings_service._reset_cache_for_tests()
     monkeypatch.setattr(earnings_service, "_RETRY_DELAY_SECONDS", 0)
+    monkeypatch.setattr(
+        earnings_service, "get_tradingview_earnings", AsyncMock(return_value=None)
+    )
     yield
     earnings_service._reset_cache_for_tests()
 
@@ -165,12 +169,13 @@ async def test_get_earnings_calendar_reuses_days_across_windows_and_stale_rows()
     # Once fresh data has expired, a failing Nasdaq gets the last good rows.
     earnings_service._CACHE.clear()
     expired = time.time() - 2 * earnings_service._CACHE_TTL_SECONDS
-    for key, (_, rows) in list(earnings_service._DAY_CACHE.items()):
-        earnings_service._DAY_CACHE[key] = (expired, rows)
+    for key, snapshot in list(earnings_service._DAY_CACHE.items()):
+        earnings_service._DAY_CACHE[key] = replace(snapshot, fetched_at=expired)
     client.get.return_value = _response(status_code=503, json_data={})
     result = await earnings_service.get_earnings_calendar(client, days=1)
     assert result["days"][0]["rows"][0]["symbol"] == "AAPL"
     assert "failed_dates" not in result
+    assert result["stale_dates"] == [date.today().isoformat()]
 
 
 @pytest.mark.asyncio

@@ -3,6 +3,7 @@ import { useEarningsResults } from '../hooks/useEarningsResults'
 import type { EarningsOutcome, EarningsResult } from '../types'
 import type { PortfolioTickerLookup } from '../hooks/usePortfolioTickers'
 import { PortfolioTickerBadge } from './PortfolioTickerBadge'
+import EarningsSourceNotice from './EarningsSourceNotice'
 
 const BADGE_BASE = 'rounded-full px-2 py-0.5 text-[11px] font-semibold'
 
@@ -22,9 +23,10 @@ const FILTERS: { key: Filter; label: string }[] = [
 
 const MAX_ROWS = 15
 
-export function formatEpsValue(value: number | null | undefined): string {
+export function formatEpsValue(value: number | null | undefined, currency: string | null = 'USD'): string {
   if (value == null) return '—'
-  return `${value < 0 ? '-' : ''}$${Math.abs(value).toFixed(2)}`
+  const prefix = currency === 'USD' ? '$' : currency ? `${currency} ` : ''
+  return `${value < 0 ? '-' : ''}${prefix}${Math.abs(value).toFixed(2)}`
 }
 
 export function surpriseClass(value: number | null | undefined): string {
@@ -66,8 +68,8 @@ function ResultRow({ row, portfolioLookup }: { row: EarningsResult; portfolioLoo
         {dayLabel(row.date)} {row.session_emoji ?? ''}
       </td>
       <td className="py-2 text-right font-mono">
-        {formatEpsValue(row.eps_actual)}
-        <span className="text-zinc-500"> / {formatEpsValue(row.eps_forecast)}</span>
+        {formatEpsValue(row.eps_actual, row.eps_currency)}
+        <span className="text-zinc-500"> / {formatEpsValue(row.eps_forecast, row.eps_currency)}</span>
       </td>
       <td className={`py-2 text-right font-mono ${surpriseClass(row.surprise_pct)}`}>
         {formatSurprise(row.surprise_pct)}
@@ -111,6 +113,7 @@ export default function EarningsResultsWidget({ days = 5, portfolioLookup }: Pro
         </div>
       </div>
 
+      {!loading && !error && <EarningsSourceNotice {...data} />}
       {loading ? (
         <div className="space-y-2">
           {Array.from({ length: 4 }).map((_, i) => (
@@ -120,7 +123,7 @@ export default function EarningsResultsWidget({ days = 5, portfolioLookup }: Pro
       ) : error ? (
         <p className="text-sm text-red-500">Could not load earnings results.</p>
       ) : data.results.length === 0 ? (
-        <p className="text-sm text-zinc-500">No companies have reported in this window yet.</p>
+        <p className="text-sm text-zinc-500">{data.failed_dates?.length ? 'No reported results are available for the loaded dates.' : 'No companies have reported in this window yet.'}</p>
       ) : (
         <>
           <div className="mb-2 flex gap-1" role="group" aria-label="Filter results">

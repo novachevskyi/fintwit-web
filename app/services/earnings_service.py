@@ -1,4 +1,4 @@
-"""Nasdaq earnings calendar: which tickers report over the next N days, and
+"""Earnings calendar: which tickers report over the next N days, and
 what the ones that already reported posted against their estimate.
 
 Ported from fintwit-bot's `src/api/nasdaq.py:get_earnings_for_date` (used by
@@ -11,16 +11,23 @@ Results (fintwit-bot issue #296) come from the same Nasdaq endpoint: for a
 date that has passed, each row also carries the reported EPS and Nasdaq's
 surprise percentage. The bot only relayed EPSGUID tweets into its news
 channel; `get_earnings_results` turns those rows into a beat/miss list.
+
+When Nasdaq is blocked or unavailable, TradingView's public earnings scanner
+supplies the same date-scoped contract, with source and availability metadata.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
-from datetime import date, timedelta
+from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta, timezone
 
 import httpx
+
+from .tradingview_earnings import get_earnings_for_date as get_tradingview_earnings
 
 logger = logging.getLogger(__name__)
 
@@ -42,9 +49,24 @@ _SESSION_MAP: dict[str, tuple[str, str]] = {
 
 _CACHE_TTL_SECONDS = 900
 _CACHE: dict[tuple, tuple[float, dict]] = {}
+
+
 #: Rows per date, shared by every window and limit so a 14-day request and a
 #: 1-day request don't each hit Nasdaq for today.
-_DAY_CACHE: dict[str, tuple[float, list[dict]]] = {}
+@dataclass(frozen=True)
+class _DaySnapshot:
+    date: str
+    rows: list[dict]
+    source: str | None
+    fetched_at: float
+    failed: bool = False
+    stale: bool = False
+
+
+_DAY_CACHE: dict[str, _DaySnapshot] = {}
+_day_locks: dict[str, asyncio.Lock] = {}
+_retry_after: dict[str, float] = {}
+_nasdaq_unavailable_until = 0.0
 #: How long a day's last good rows stand in when Nasdaq fails for it.
 _STALE_TTL_SECONDS = 86400
 #: Nasdaq starts refusing a burst of 14 parallel requests; keep it to a few.
@@ -62,12 +84,13 @@ def _coerce_float(value: object) -> float | None:
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        return float(value)
+        return float(value) if math.isfinite(value) else None
     text = str(value).replace(",", "").replace("$", "").strip()
     if not text or text.upper() in ("N/A", "NAN"):
         return None
     try:
-        return float(text)
+        parsed = float(text)
+        return parsed if math.isfinite(parsed) else None
     except ValueError:
         return None
 
@@ -100,6 +123,7 @@ def _parse_row(raw: dict, date_str: str) -> dict | None:
         "last_year_eps": _coerce_float(raw.get("lastYearEPS")),
         "last_year_report_date": str(raw.get("lastYearRptDt") or "").strip() or None,
         "eps_actual": _coerce_float(raw.get("eps")),
+        "eps_currency": "USD",
         "surprise_pct": _coerce_float(raw.get("surprise")),
         "website": f"https://www.nasdaq.com/market-activity/stocks/{symbol.lower()}/earnings",
     }
@@ -109,12 +133,20 @@ async def _request_day(
     client: httpx.AsyncClient, date_str: str
 ) -> tuple[list[dict], bool]:
     """One Nasdaq request: ``(rows, failed)``."""
+    global _nasdaq_unavailable_until
+    if time.time() < _nasdaq_unavailable_until:
+        return [], True
     try:
         async with _nasdaq_slots:
+            if time.time() < _nasdaq_unavailable_until:
+                return [], True
             response = await client.get(
                 _NASDAQ_EARNINGS_URL, params={"date": date_str}, headers=_HEADERS
             )
         if response.status_code != 200:
+            if response.status_code in (403, 429):
+                # A block/rate limit will not improve when every date retries.
+                _nasdaq_unavailable_until = time.time() + 300
             logger.warning(
                 "[earnings] Nasdaq request failed for %s: status=%s",
                 date_str,
@@ -126,43 +158,49 @@ async def _request_day(
         logger.warning("[earnings] Nasdaq request failed for %s: %r", date_str, exc)
         return [], True
 
-    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(payload, dict) or "data" not in payload:
+        return [], True
+    data = payload.get("data")
     rows = data.get("rows") if isinstance(data, dict) else None
-    if not isinstance(rows, list):
+    if data is None:
         # No `data`/`rows` key at all means Nasdaq has nothing for this date
         # (typical for weekends), not a failure.
         return [], False
+    if not isinstance(rows, list):
+        return [], True
 
     # Nasdaq already orders rows by market cap descending.
     parsed = [_parse_row(row, date_str) for row in rows if isinstance(row, dict)]
     return [row for row in parsed if row is not None], False
 
 
-async def _fetch_day(
-    client: httpx.AsyncClient, day: date
-) -> tuple[str, list[dict], bool]:
-    """Returns (date_str, rows, failed). `failed` is only set on a transport/HTTP
-    error — a day with no earnings scheduled (e.g. a weekend) still counts as a
-    successful fetch, just with zero rows.
-
-    A failed request is retried once; if that fails too, the day's last good
-    rows (up to a day old) are returned instead of a failure.
-    """
+async def _fetch_day(client: httpx.AsyncClient, day: date) -> _DaySnapshot:
+    """Coalesce each day's fetch, then try Nasdaq, TradingView, and saved rows."""
     date_str = day.isoformat()
-    cached = _DAY_CACHE.get(date_str)
-    if cached and time.time() - cached[0] <= _CACHE_TTL_SECONDS:
-        return date_str, cached[1], False
-
-    rows, failed = await _request_day(client, date_str)
-    if failed:
-        await asyncio.sleep(_RETRY_DELAY_SECONDS)
-        rows, failed = await _request_day(client, date_str)
-    if not failed:
-        _DAY_CACHE[date_str] = (time.time(), rows)
-        return date_str, rows, False
-    if cached and time.time() - cached[0] <= _STALE_TTL_SECONDS:
-        return date_str, cached[1], False
-    return date_str, [], True
+    async with _day_locks.setdefault(date_str, asyncio.Lock()):
+        cached = _DAY_CACHE.get(date_str)
+        if cached and time.time() - cached.fetched_at <= _CACHE_TTL_SECONDS:
+            return cached
+        if time.time() >= _retry_after.get(date_str, 0):
+            rows, failed = await _request_day(client, date_str)
+            if failed and time.time() >= _nasdaq_unavailable_until:
+                await asyncio.sleep(_RETRY_DELAY_SECONDS)
+                rows, failed = await _request_day(client, date_str)
+            source = "nasdaq"
+            if failed:
+                async with _nasdaq_slots:
+                    fallback = await get_tradingview_earnings(client, date_str)
+                if fallback is not None:
+                    rows, failed, source = fallback, False, "tradingview"
+            if not failed:
+                snapshot = _DaySnapshot(date_str, rows, source, time.time())
+                _DAY_CACHE[date_str] = snapshot
+                _retry_after.pop(date_str, None)
+                return snapshot
+            _retry_after[date_str] = time.time() + 30
+        if cached and time.time() - cached.fetched_at <= _STALE_TTL_SECONDS:
+            return replace(cached, stale=True)
+        return _DaySnapshot(date_str, [], None, time.time(), failed=True)
 
 
 def _get_cached(key: tuple) -> dict | None:
@@ -181,8 +219,32 @@ def _set_cached(key: tuple, payload: dict) -> None:
 
 
 def _reset_cache_for_tests() -> None:
+    global _nasdaq_unavailable_until, _nasdaq_slots
     _CACHE.clear()
     _DAY_CACHE.clear()
+    _day_locks.clear()
+    _retry_after.clear()
+    _nasdaq_unavailable_until = 0.0
+    _nasdaq_slots = asyncio.Semaphore(_NASDAQ_CONCURRENCY)
+
+
+def _metadata(snapshots: list[_DaySnapshot]) -> dict:
+    sources = sorted({item.source for item in snapshots if item.source})
+    timestamps = [item.fetched_at for item in snapshots if not item.failed]
+    result = {
+        "source": sources[0] if len(sources) == 1 else "mixed",
+        "sources": sources,
+        "as_of": datetime.fromtimestamp(min(timestamps), timezone.utc).isoformat()
+        if timestamps
+        else None,
+    }
+    failed = [item.date for item in snapshots if item.failed]
+    stale = [item.date for item in snapshots if item.stale]
+    if failed:
+        result["failed_dates"] = failed
+    if stale:
+        result["stale_dates"] = stale
+    return result
 
 
 async def get_earnings_calendar(
@@ -191,9 +253,9 @@ async def get_earnings_calendar(
     """Fetch the earnings calendar for the next `days` days, starting today.
 
     Returns `{start_date, end_date, days: [{date, count, rows}], source}`, plus
-    `failed_dates` when Nasdaq failed for some days (their rows are empty, not
+    `failed_dates` when both providers failed for some days (their rows are empty, not
     known to be empty), or `None` if every day's request failed
-    (transport/HTTP error) so the caller can distinguish "Nasdaq is
+    (transport/HTTP error) so the caller can distinguish "earnings data is
     unreachable" from "no earnings this week".
     """
     bounded_days = max(1, min(int(days), 14))
@@ -211,36 +273,30 @@ async def get_earnings_calendar(
     )
 
     days_payload: list[dict] = []
-    failed_dates: list[str] = []
-    any_success = False
+    snapshots: list[_DaySnapshot] = []
     for result, day in zip(results, dates):
         if isinstance(result, BaseException):
-            failed_dates.append(day.isoformat())
-            days_payload.append({"date": day.isoformat(), "count": 0, "rows": []})
-            continue
-
-        date_str, rows, failed = result
-        if failed:
-            failed_dates.append(date_str)
-        else:
-            any_success = True
+            result = _DaySnapshot(day.isoformat(), [], None, time.time(), failed=True)
+        snapshots.append(result)
         days_payload.append(
-            {"date": date_str, "count": len(rows), "rows": rows[:bounded_limit]}
+            {
+                "date": result.date,
+                "count": len(result.rows),
+                "rows": result.rows[:bounded_limit],
+            }
         )
 
-    if not any_success:
+    if all(item.failed for item in snapshots):
         return None
 
     payload = {
         "start_date": dates[0].isoformat(),
         "end_date": dates[-1].isoformat(),
         "days": days_payload,
-        "source": "nasdaq",
+        **_metadata(snapshots),
     }
-    if failed_dates:
-        # A failed day reads as "no earnings" otherwise; say it is unknown,
-        # and don't cache the gap.
-        payload["failed_dates"] = failed_dates
+    if payload.get("failed_dates") or payload.get("stale_dates"):
+        # Keep unknown and stale dates explicit, and retry rather than caching gaps.
         return payload
     _set_cached(cache_key, payload)
     return payload
@@ -311,16 +367,14 @@ async def get_earnings_results(
     )
 
     results: list[dict] = []
-    any_success = False
-    for item in fetched:
+    snapshots: list[_DaySnapshot] = []
+    for item, day in zip(fetched, dates):
         if isinstance(item, BaseException):
-            continue
-        _, rows, failed = item
-        if not failed:
-            any_success = True
-        results.extend(r for r in map(classify_result, rows) if r is not None)
+            item = _DaySnapshot(day.isoformat(), [], None, time.time(), failed=True)
+        snapshots.append(item)
+        results.extend(r for r in map(classify_result, item.rows) if r is not None)
 
-    if not any_success:
+    if all(item.failed for item in snapshots):
         return None
 
     summary = {"reported": len(results), "beat": 0, "miss": 0, "inline": 0}
@@ -333,7 +387,8 @@ async def get_earnings_results(
         "end_date": dates[0].isoformat(),
         "results": results[:bounded_limit],
         "summary": summary,
-        "source": "nasdaq",
+        **_metadata(snapshots),
     }
-    _set_cached(cache_key, payload)
+    if not payload.get("failed_dates") and not payload.get("stale_dates"):
+        _set_cached(cache_key, payload)
     return payload

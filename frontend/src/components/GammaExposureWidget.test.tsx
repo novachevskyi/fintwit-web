@@ -89,6 +89,17 @@ describe('GammaExposureWidget', () => {
     expect(screen.getByText('$1.20B')).toBeInTheDocument()
   })
 
+  it('requests and displays QQQ independently of the default SPY view', () => {
+    mockState({ snapshot: { ...SNAPSHOT, symbol: 'QQQ', spot_price: 400.25 }, history: [] })
+    render(<GammaExposureWidget symbol="QQQ" />)
+
+    expect(mockUseGammaExposure).toHaveBeenCalledWith('QQQ')
+    expect(screen.getByText('QQQ Gamma Exposure')).toBeInTheDocument()
+    expect(screen.getByText('400.25')).toBeInTheDocument()
+    expect(screen.queryByText('SPY Gamma Exposure')).not.toBeInTheDocument()
+    expect(screen.getByText(/free QQQ options chain/)).toBeInTheDocument()
+  })
+
   it('prompts that history is still building when fewer than 2 points exist', () => {
     mockState({ history: [] })
     render(<GammaExposureWidget />)

@@ -427,6 +427,7 @@ async def test_news_overview_defaults_to_broad_market_symbols(async_client):
     assert response.status_code == 200
     body = response.json()
     assert body["symbols"] == list(DEFAULT_OVERVIEW_SYMBOLS)
+    assert body["source"] == "yahoo_finance"
     assert body["top_stories"][0]["title"] == "Fed holds rates steady"
     assert body["top_stories"][0]["summary"] == "The Fed held rates. Stocks rose."
     assert body["themes"] == [{"name": "Fed & rates", "count": 1}]

@@ -11,6 +11,7 @@ from ..services.fundamentals_service import get_fundamentals
 from ..services.signa import get_signa_signal
 from ..services.stocktwits_service import get_stocktwits_sentiment
 from ..services.tradingview_ta_service import get_tradingview_ta_summary
+from .symbols import FOREX_CODES, FUTURE_NAMES, normalize_symbol
 
 logger = logging.getLogger(__name__)
 
@@ -21,32 +22,6 @@ _SIGNA_KINDS = {"EQUITY", "ETF", "INDEX", "FUTURE"}
 # individual companies and funds — indices, futures, forex and commodities
 # have no such quote fields on Yahoo.
 _FUNDAMENTALS_KINDS = {"EQUITY", "ETF"}
-_FOREX_CODES = {
-    "USD",
-    "EUR",
-    "JPY",
-    "GBP",
-    "AUD",
-    "CAD",
-    "CHF",
-    "NZD",
-    "CNY",
-    "HKD",
-    "SGD",
-    "SEK",
-    "NOK",
-    "DKK",
-    "TRY",
-    "RUB",
-    "PLN",
-    "CZK",
-    "HUF",
-    "ZAR",
-    "MXN",
-    "BRL",
-    "INR",
-    "KRW",
-}
 # A classification is only trusted this long. The classifier decides between a
 # stock/ETF and a crypto sharing a symbol by comparing market caps, and one bad
 # call (e.g. CoinGecko rate-limited) must not stick until the next restart.
@@ -124,7 +99,7 @@ def _is_supported_kind(kind: object) -> bool:
 
 
 def _local_classification_override(symbol: str) -> dict | None:
-    normalized = str(symbol or "").strip().upper()
+    normalized = normalize_symbol(str(symbol or ""))
     if not normalized:
         return None
 
@@ -138,9 +113,18 @@ def _local_classification_override(symbol: str) -> dict | None:
             "source": "local-shortcut",
         }
 
+    if normalized.endswith("=F") and normalized[:-2] in FUTURE_NAMES:
+        return {
+            "ticker": normalized,
+            "category": "FUTURE",
+            "name": FUTURE_NAMES[normalized[:-2]],
+            "yahoo_lookup": normalized,
+            "source": "local-shortcut",
+        }
+
     if len(normalized) == 6 and normalized.isalpha():
         base, quote = normalized[:3], normalized[3:]
-        if base in _FOREX_CODES and quote in _FOREX_CODES and base != quote:
+        if base in FOREX_CODES and quote in FOREX_CODES and base != quote:
             return {
                 "ticker": normalized,
                 "category": "FOREX",
@@ -192,7 +176,7 @@ class AssetEnricher:
 
     async def classify(self, symbols: List[str]) -> List[dict]:
         # normalize input
-        symbols = [s.upper() for s in symbols if s]
+        symbols = [normalize_symbol(s) for s in symbols if s]
         if not symbols:
             return []
 

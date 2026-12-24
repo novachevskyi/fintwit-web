@@ -128,6 +128,7 @@ function PostCard({ post }: { post: RedditPost }) {
           <span>{formatAgo(post.created_utc)}</span>
         </div>
       </div>
+
       <Preview post={post} />
     </article>
   )
@@ -146,13 +147,16 @@ export default function RedditWsbWidget({ subreddit = 'wallstreetbets', limit = 
         </span>
       </div>
 
+      {error && data.length > 0 && (
+        <p role="alert" className="mb-2 text-xs text-amber-500">Posts refresh failed — showing the last loaded posts. Retrying automatically.</p>
+      )}
       {loading ? (
         <div className="space-y-2">
           {Array.from({ length: 3 }).map((_, idx) => (
             <div key={idx} className="h-20 animate-pulse rounded-lg bg-zinc-100 dark:bg-zinc-800" />
           ))}
         </div>
-      ) : error ? (
+      ) : error && data.length === 0 ? (
         <p className="text-sm text-red-500">Could not load {label} posts.</p>
       ) : data.length === 0 ? (
         <p className="text-sm text-zinc-500">No {label} posts available right now.</p>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSpyHeatmap } from '../hooks/useSpyHeatmap'
+import HeatmapSourceNotice from './HeatmapSourceNotice'
 import { squarify, type TreemapRect } from '../utils/treemap'
 import type { SpyHeatmapDateRange, SpyHeatmapItem } from '../types'
 
@@ -80,7 +81,7 @@ function textToneClass(changePercent: number | null): string {
 }
 
 function buildTree(data: SpyHeatmapItem[]): Sector[] {
-  type Accum = { marketCap: number; weighted: number; industries: Map<string, { marketCap: number; weighted: number; tickers: Ticker[] }> }
+  type Accum = { marketCap: number; pricedCap: number; weighted: number; industries: Map<string, { marketCap: number; pricedCap: number; weighted: number; tickers: Ticker[] }> }
   const sectors = new Map<string, Accum>()
 
   for (const row of data) {
@@ -90,17 +91,23 @@ function buildTree(data: SpyHeatmapItem[]): Sector[] {
     const marketCap = toNumber(row.marketcap) ?? 0
     const close = toNumber(row.close)
     const prevClose = toNumber(row.prev_close)
-    const changePercent = close !== null && prevClose ? ((close - prevClose) / prevClose) * 100 : null
+    const changePercent = toNumber(row.change_percent) ?? (close !== null && prevClose ? ((close - prevClose) / prevClose) * 100 : null)
 
-    const sector = sectors.get(sectorName) ?? { marketCap: 0, weighted: 0, industries: new Map() }
+    const sector = sectors.get(sectorName) ?? { marketCap: 0, pricedCap: 0, weighted: 0, industries: new Map() }
     sectors.set(sectorName, sector)
     sector.marketCap += marketCap
-    if (changePercent !== null) sector.weighted += changePercent * marketCap
+    if (changePercent !== null) {
+      sector.weighted += changePercent * marketCap
+      sector.pricedCap += marketCap
+    }
 
-    const industry = sector.industries.get(industryName) ?? { marketCap: 0, weighted: 0, tickers: [] }
+    const industry = sector.industries.get(industryName) ?? { marketCap: 0, pricedCap: 0, weighted: 0, tickers: [] }
     sector.industries.set(industryName, industry)
     industry.marketCap += marketCap
-    if (changePercent !== null) industry.weighted += changePercent * marketCap
+    if (changePercent !== null) {
+      industry.weighted += changePercent * marketCap
+      industry.pricedCap += marketCap
+    }
     industry.tickers.push({ ticker: row.ticker, changePercent, marketCap })
   }
 
@@ -111,7 +118,7 @@ function buildTree(data: SpyHeatmapItem[]): Sector[] {
       industries.push({
         name: industryName,
         marketCap: industry.marketCap,
-        changePercent: industry.marketCap ? industry.weighted / industry.marketCap : null,
+        changePercent: industry.pricedCap ? industry.weighted / industry.pricedCap : null,
         tickers: industry.tickers.sort((a, b) => b.marketCap - a.marketCap),
       })
     }
@@ -119,7 +126,7 @@ function buildTree(data: SpyHeatmapItem[]): Sector[] {
     result.push({
       name,
       marketCap: sector.marketCap,
-      changePercent: sector.marketCap ? sector.weighted / sector.marketCap : null,
+      changePercent: sector.pricedCap ? sector.weighted / sector.pricedCap : null,
       industries,
     })
   }
@@ -275,20 +282,22 @@ function SectorBlock({
 export default function SpyHeatmapWidget() {
   const [range, setRange] = useState<SpyHeatmapDateRange>('one_day')
   const [crumb, setCrumb] = useState<Crumb>({ label: 'Market', sector: null, industry: null })
-  const { data, loading, error } = useSpyHeatmap(range)
+  const { data, loading, error, metadata } = useSpyHeatmap(range)
   const containerRef = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(960)
 
   useEffect(() => {
     const el = containerRef.current
     if (!el || typeof ResizeObserver === 'undefined') return
+    const initialWidth = el.getBoundingClientRect().width
+    if (initialWidth) setWidth(initialWidth)
     const observer = new ResizeObserver((entries) => {
       const measured = entries[0]?.contentRect.width
       if (measured) setWidth(measured)
     })
     observer.observe(el)
     return () => observer.disconnect()
-  }, [])
+  }, [loading, error, data.length])
 
   const sectors = useMemo(() => buildTree(data), [data])
 
@@ -418,6 +427,7 @@ export default function SpyHeatmapWidget() {
         </div>
       </div>
 
+      {!loading && !error && <HeatmapSourceNotice {...metadata} />}
       {loading ? (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6" style={{ height: `${CANVAS_HEIGHT}px` }}>
           {Array.from({ length: 24 }).map((_, idx) => (

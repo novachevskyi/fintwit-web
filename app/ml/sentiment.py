@@ -104,8 +104,18 @@ def ticker_pattern(symbol: str) -> re.Pattern[str]:
     Short symbols are matched case-sensitively: a two-letter ticker is
     otherwise indistinguishable from an ordinary word ("IT", "ON", "SO").
     """
+    from ..runtime.symbols import FOREX_CODES, FUTURE_NAMES, normalize_symbol
+
+    symbol = normalize_symbol(symbol)
     flags = re.IGNORECASE if len(symbol) >= 4 else 0
-    return re.compile(rf"[$#]?\b{re.escape(symbol)}\b", flags)
+    body = re.escape(symbol)
+    if len(symbol) == 6 and symbol[:3] in FOREX_CODES and symbol[3:] in FOREX_CODES:
+        body = rf"{symbol[:3]}(?:\s*/\s*|-?){symbol[3:]}(?:=X)?"
+    elif symbol.endswith("=F") and symbol[:-2] in FUTURE_NAMES:
+        body = rf"{symbol[:-2]}(?:_F|=F)"
+    elif symbol in {"ES", "NQ", "YM"}:
+        body = rf"(?:{body}|(?i:{body}(?:_F|=F)))"
+    return re.compile(rf"[$#]?\b{body}(?![\w=])", flags)
 
 
 def attribute_segments(

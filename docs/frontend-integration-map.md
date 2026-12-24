@@ -1,5 +1,13 @@
 # Frontend Integration Map
 
+Local QQQ gamma wiring (2026-11-05): Options → SPY `GammaExposureWidget` → QQQ `GammaExposureWidget` → remaining options panels. Each gamma widget has its own error boundary and calls `useGammaExposure` with its explicit symbol, using the existing snapshot/history endpoints. QQQ receives the same spot, net/call/put GEX, zero-gamma level and regime-history view. Its timeline appears after enough QQQ snapshots have accumulated; SPY history is not reused.
+
+Local market-news fix (2026-11-05): `NewsOverviewWidget` → GET `/api/news/overview` → `news_digest.get_market_news` → the existing company-news fetcher, including Yahoo RSS fallback. The Market briefing receives the usual article/digest payload even when yfinance is unavailable; no additional browser polling or background work is added.
+
+`RedditSourceNotice` also displays `/api/reddit/status.analysis` batch progress (`new_done/new_total`, cached posts). Model loading and stopped analysis progress turn the notice amber after five minutes. Expensive analysis is reused across subsequent polls/worker runs through a local persistent text cache.
+
+Local Reddit archive wiring (2026-11-05): `RedditSection` mounts `RedditSourceNotice` above both tabs → GET `/api/reddit/status` every 30 seconds. The notice always labels archive limitations and expands collection/newest-post/report/retry times; failures/stale/partial/delayed sources turn amber. `useRedditTrends` and `useRedditWsb` poll every minute, retaining last-good results with warnings after failures. `RedditTrendsCard` hides comparisons for partial archive coverage. Existing post/media rendering is reused for newest archived submissions, with original Reddit links/timestamps. Archive source/cache state is owned by `app/services/arctic_shift.py`; local sentiment still uses `reddit-stock-analyzer`.
+
 Last updated: 2026-09-28 (portfolio page cleanup + display currency, issue #187)
 
 ## Mounted in `App.tsx` Today
@@ -237,11 +245,11 @@ Route-level sections:
 
 - `SpyHeatmapWidget` + `useSpyHeatmap`
   - Fetches: `/api/spy-heatmap?date=...`
-  - Purpose: SPY constituent heatmap snapshot with selectable date ranges.
+  - Purpose: S&P 500 constituent heatmap with selectable date ranges. The backend shares five-minute snapshots between both panels and falls back from Unusual Whales to TradingView when the original provider fails. Tiles and sector/industry summaries prefer the explicit selected-period `change_percent`, retaining close-based calculation for original-provider rows. Missing returns remain N/A and do not dilute aggregate performance. `HeatmapSourceNotice` labels the source and delayed quotes; `stale: true` shows the original snapshot retrieval time and a saved-data warning (backend limit: one hour). Fallback sectors/industries use TradingView's native taxonomy. Container-width observation starts after loading mounts the map and reconnects after range changes so tiles fit the card rather than overflowing at the initial fallback width.
 
 - `SectorOverviewWidget` + `useSectorOverview`
   - Fetches: `/api/spy-heatmap/sectors?date=...`
-  - Purpose: SPY sector/subsector performance trends (e.g. Technology, and within it Semiconductors vs Software) with selectable date ranges; each sector expands to its subsector breakdown.
+  - Purpose: S&P 500 sector/subsector performance trends with selectable date ranges; each sector expands to its industry breakdown. Uses the same backend snapshot/fallback and `HeatmapSourceNotice` metadata as the market heatmap, including an explicit warning when serving saved data. Sector labels follow the snapshot's provider taxonomy.
 
 - `SectorRotationWidget` + `useSectorRotation` (`/stocks`)
   - Fetches: `/api/sector-rotation?timeframe=daily|weekly`
@@ -249,8 +257,9 @@ Route-level sections:
 
 - `EarningsCalendarWidget` + `useEarningsCalendar` (`/stocks`)
   - Fetches: `/api/earnings/calendar?days=7`.
-  - Purpose: horizontally-scrollable strip of the next 7 days, each a card listing that day's reporting tickers (already ranked by market cap), a session emoji (🌅 pre-market / 🌙 after-hours), and the EPS estimate; a day with nothing scheduled shows "No major earnings" instead of being omitted, and a day with more tickers than fit shows a "+N more" note.
+  - Purpose: horizontally-scrollable strip of the next 7 days, with market-cap-ranked tickers, release-session emoji, and EPS estimates/actuals in the reporting currency. Polls every 15 minutes. Backend snapshots fall back from blocked/unavailable Nasdaq to TradingView's US earnings scanner. Shared `EarningsSourceNotice` labels `source`/`sources`, warns about `failed_dates`/`stale_dates`, and dates that failed show "Data unavailable for this date" rather than "No major earnings". Overflow labels use the true daily count even when the API trims rows. Calendar dates use the provider's UTC date; source estimates/dates may change.
   - Portfolio awareness: accepts `portfolioLookup` (passed from `App.tsx`, same source as the tweet-card Held/Recently Held badges) and renders a `PortfolioTickerBadge` next to any reporting ticker currently or recently held — so an upcoming earnings date on one of your own positions stands out from the rest of the calendar.
+  - `EarningsResultsWidget` / `useEarningsResults` uses `/api/earnings/results?days=5` and the same per-date snapshots, 15-minute polling and source/availability notice. Actual EPS and consensus belong to the matched report date; a future report never displays the previous quarter's actual EPS. Results show reporting currencies and preserve beat/miss filters; an incomplete empty window says results are unavailable rather than asserting nobody reported. `as_of` identifies the oldest included snapshot's original retrieval time; saved snapshots expire after 24 hours.
 
 - `PortfolioPanel` + `usePortfolio`
   - Fetches: `/api/portfolio/positions` and `/api/portfolio/summary`
@@ -280,3 +289,12 @@ Route-level sections:
 - For any new endpoint connection, add:
   - one component-level test (render/data states),
   - one integration-style test in `App.test.tsx` if mounted in `App`.
+
+
+## Local Windows ChatGPT integration (2026-11-04)
+
+The account-change action stays available during a pending sign-in and replaces that attempt. **Cancel sign-in** also lets the owner stop a waiting OAuth flow.
+
+Local follow-up (2026-11-05): ChatGPTAdvisor offers **Use a different account**, regular browser OAuth navigation and a saved-account selector. It keeps inference disabled during pending sign-in. The existing Forex and stock/futures mention views receive canonical symbols from the shared parser, including plain currency pairs and explicit futures suffixes; sentiment attribution recognizes their original written aliases.
+
+The local installation adds GET `/api/advisor/chatgpt/status`, POST `/api/advisor/chatgpt/login`, and POST `/api/advisor/chatgpt/check`. AdvisorPanel includes Continue with ChatGPT and a manual Run market check action. The check reuses existing market/holdings/candidate/ticker data collectors, validates a complete structured response before journal writes, and records the completed cursor. It uses separately authorized ChatGPT plan usage with encrypted local tokens and no API-key billing fallback. Writes are restricted to the local dashboard origin. The production frontend and API run together through `app.windows_server` on port 8791. See `README_WINDOWS.md` for launchers, provider credentials, and test limitations.

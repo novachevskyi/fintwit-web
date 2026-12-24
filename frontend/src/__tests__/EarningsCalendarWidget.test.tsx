@@ -45,6 +45,37 @@ beforeEach(() => {
 })
 
 describe('EarningsCalendarWidget', () => {
+  it('labels fallback data and distinguishes failed dates from empty dates', async () => {
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({
+      ...PAYLOAD, source: 'tradingview', failed_dates: ['2026-09-04'],
+    }) } as Response)
+    render(<EarningsCalendarWidget />)
+    await screen.findByText('AAPL')
+    expect(screen.getByText(/TradingView.*US-listed/)).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Totals cover available reports only')
+    expect(screen.getByText('Data unavailable for this date')).toBeInTheDocument()
+    expect(screen.queryByText('No major earnings')).not.toBeInTheDocument()
+  })
+
+  it('shows saved-data warnings and preserves the true count after API trimming', async () => {
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({
+      ...PAYLOAD, source: 'tradingview', stale_dates: ['2026-09-03'], as_of: '2026-09-03T10:00:00Z',
+      days: [{ ...PAYLOAD.days[0], count: 129 }],
+    }) } as Response)
+    render(<EarningsCalendarWidget />)
+    await screen.findByText('AAPL')
+    expect(screen.getByRole('status')).toHaveTextContent('Showing saved data')
+    expect(screen.getByText('+128 more')).toBeInTheDocument()
+  })
+
+  it('keeps the reporting currency for non-dollar EPS', async () => {
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({
+      ...PAYLOAD, days: [{ ...PAYLOAD.days[0], rows: [{ ...PAYLOAD.days[0].rows[0], eps_currency: 'EUR' }] }],
+    }) } as Response)
+    render(<EarningsCalendarWidget />)
+    expect(await screen.findByText((_, el) => el?.textContent === '🌙EUR 1.25 est.')).toBeInTheDocument()
+  })
+
   it('renders earnings rows from the API payload', async () => {
     render(<EarningsCalendarWidget />)
 

@@ -20,21 +20,24 @@ _ESTIMATE = {
 
 
 @pytest.mark.asyncio
-async def test_capture_snapshot_persists_estimate(gamma_exposure_repo):
+@pytest.mark.parametrize("symbol", ["SPY", "QQQ"])
+async def test_capture_snapshot_persists_estimate(gamma_exposure_repo, symbol):
     with patch(
         "app.runtime.gamma_exposure_snapshot.get_gamma_exposure",
-        AsyncMock(return_value=_ESTIMATE),
+        AsyncMock(return_value={**_ESTIMATE, "symbol": symbol}),
     ):
-        stored = await capture_snapshot(gamma_exposure_repo, "SPY")
+        stored = await capture_snapshot(gamma_exposure_repo, symbol)
 
     assert stored is not None
-    assert stored["symbol"] == "SPY"
+    assert stored["symbol"] == symbol
     assert stored["net_gex"] == -1.5e9
     assert stored["regime"] == "negative"
 
-    latest = await gamma_exposure_repo.latest_snapshot(symbol="SPY")
+    latest = await gamma_exposure_repo.latest_snapshot(symbol=symbol)
     assert latest is not None
     assert latest["flip_point"] == 505.0
+    other = "QQQ" if symbol == "SPY" else "SPY"
+    assert await gamma_exposure_repo.latest_snapshot(symbol=other) is None
 
 
 @pytest.mark.asyncio

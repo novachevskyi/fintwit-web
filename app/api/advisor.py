@@ -8,8 +8,10 @@ anything else.
 """
 
 import logging
+import os
+from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from ..runtime.enricher import AssetEnricher
@@ -41,6 +43,113 @@ MAX_UNSEEN_POSTS = 2000
 router = APIRouter(
     prefix="/api/advisor", tags=["advisor"], dependencies=[Depends(api_key_dep)]
 )
+
+
+@router.get("/chatgpt/status")
+async def chatgpt_status():
+    from ..services.chatgpt_advisor import connection_status
+
+    return connection_status()
+
+
+async def local_plan_request(request: Request):
+    """Plan-using writes are limited to this machine and its own dashboard."""
+    port = int(os.getenv("FINTWIT_PORT", "8791"))
+    if request.client is None or request.client.host not in (
+        "127.0.0.1",
+        "::1",
+        "testclient",
+    ):
+        raise HTTPException(
+            status_code=403, detail="ChatGPT plan actions require local access."
+        )
+    origin = request.headers.get("origin")
+    if origin:
+        parsed = urlparse(origin)
+        if (
+            parsed.scheme != "http"
+            or parsed.hostname not in ("127.0.0.1", "localhost")
+            or parsed.port != port
+        ):
+            raise HTTPException(
+                status_code=403, detail="Use this app's local dashboard."
+            )
+
+
+@router.post("/chatgpt/login", dependencies=[Depends(local_plan_request)])
+async def chatgpt_login(new_account: bool = False):
+    from ..chatgpt_plan.client import PlanError
+    from ..services.chatgpt_advisor import CHECK_LOCK, begin_login
+
+    if CHECK_LOCK.locked():
+        raise HTTPException(
+            status_code=409,
+            detail="Wait for the market check to finish before signing in.",
+        )
+    try:
+        return await begin_login(new_account=new_account)
+    except PlanError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+
+
+class ChatGPTAccountIn(BaseModel):
+    client_id: str = Field(min_length=1, max_length=200)
+
+
+@router.post("/chatgpt/login/cancel", dependencies=[Depends(local_plan_request)])
+async def chatgpt_cancel_login():
+    from ..chatgpt_plan.client import PlanError
+    from ..services.chatgpt_advisor import cancel_login
+
+    try:
+        return await cancel_login()
+    except PlanError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+
+
+@router.post("/chatgpt/account", dependencies=[Depends(local_plan_request)])
+async def chatgpt_account(payload: ChatGPTAccountIn):
+    from ..chatgpt_plan import auth
+    from ..services.chatgpt_advisor import CHECK_LOCK, connection_status
+
+    if CHECK_LOCK.locked() or connection_status()["login_pending"]:
+        raise HTTPException(
+            status_code=409,
+            detail="Wait for the market check to finish before switching accounts.",
+        )
+    try:
+        auth.select_account(payload.client_id)
+    except auth.ChatGPTAuthError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    return connection_status()
+
+
+@router.post("/chatgpt/check", dependencies=[Depends(local_plan_request)])
+async def chatgpt_check():
+    from ..chatgpt_plan.auth import ChatGPTAuthError
+    from ..chatgpt_plan.client import PlanError
+    from ..services.chatgpt_advisor import CHECK_LOCK, connection_status, run_check
+
+    if connection_status()["login_pending"]:
+        raise HTTPException(
+            status_code=409,
+            detail="Finish ChatGPT sign-in before running a market check.",
+        )
+    if CHECK_LOCK.locked():
+        raise HTTPException(
+            status_code=409, detail="A market check is already running."
+        )
+    async with CHECK_LOCK:
+        try:
+            return await run_check()
+        except (ChatGPTAuthError, PlanError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+        except ValueError:
+            raise HTTPException(
+                status_code=502,
+                detail="ChatGPT returned an invalid result; check the journal before retrying.",
+            ) from None
+
 
 _enricher: AssetEnricher | None = None
 

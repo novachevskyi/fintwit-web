@@ -123,7 +123,7 @@ async def run_reddit_trends(
     :param retention_days: Runs older than this are pruned.
     """
     reset_status()
-    _set_status(state="warming_up")
+    _set_status(state="warming_up", last_attempt_at=_now_iso())
     await warmup()
 
     backoff = _MIN_BACKOFF
@@ -151,9 +151,9 @@ async def run_reddit_trends(
                         state="empty",
                         last_posts_analyzed=0,
                         last_error=(
-                            "Reddit returned no posts. It may be rate limiting or "
-                            "blocking this server; configure REDDIT_CLIENT_ID and "
-                            "REDDIT_CLIENT_SECRET to scrape authenticated."
+                            "No usable public Reddit posts were returned. The "
+                            "source may be delayed or the communities quiet; "
+                            "check the Reddit source status notice."
                         ),
                     )
                 else:

@@ -21,7 +21,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 
-from .news_service import _fetch_news_sync
+from .news_service import get_company_news
 
 logger = logging.getLogger(__name__)
 
@@ -135,7 +135,8 @@ async def get_market_news(
 
     async def fetch_one(symbol: str) -> list[dict]:
         try:
-            return await asyncio.to_thread(_fetch_news_sync, symbol, per_symbol)
+            # Reuse the company-news path, including its bounded RSS fallback.
+            return await get_company_news([symbol], limit=per_symbol) or []
         except Exception as exc:
             logger.warning("[news] overview fetch failed for %s: %r", symbol, exc)
             return []

@@ -25,6 +25,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Sequence
 
+from .arctic_shift import ArcticShiftClient, archive_enabled, get_archive
+
 logger = logging.getLogger(__name__)
 
 #: Subreddits scraped when no explicit list is configured. Overridable with
@@ -73,8 +75,23 @@ def _load_service() -> Any:
         raise RedditAnalyzerUnavailable(str(exc)) from exc
 
     logger.info("[reddit-trends] building RedditTrendService")
-    _service = RedditTrendService(client=RedditClient())
+    client = ArcticShiftClient(get_archive()) if archive_enabled() else RedditClient()
+    _service = RedditTrendService(client=client)
+    if hasattr(_service.analyzer, "sentiment"):
+        from pathlib import Path
+        from .reddit_analysis_cache import CachedRedditAnalyzer
+
+        _service.analyzer = CachedRedditAnalyzer(
+            _service.analyzer,
+            Path(__file__).resolve().parents[2]
+            / ".local"
+            / "reddit-analysis-cache.json",
+        )
     return _service
+
+
+def analysis_progress() -> dict:
+    return dict(getattr(getattr(_service, "analyzer", None), "progress", {}))
 
 
 def is_available() -> bool:
@@ -165,12 +182,22 @@ async def fetch_trend_report(
     service = _load_service()
     targets = resolve_subreddits(subreddits)
 
+    kwargs = {}
+    if archive_enabled():
+        # Archive vote counts lag; rank by observed mentions and authors instead.
+        kwargs["weights"] = {
+            "mentions": 0.75,
+            "authors": 0.25,
+            "engagement": 0,
+            "momentum": 0,
+        }
     report = await service.trend_report(
         targets,
         window_hours=window_hours,
         baseline_hours=baseline_hours,
         limit=limit,
         top_n=top_n,
+        **kwargs,
     )
     logger.info(
         "[reddit-trends] ranked %d tickers from %d posts across %d subreddit(s)",
@@ -178,7 +205,16 @@ async def fetch_trend_report(
         report.posts_analyzed,
         len(targets),
     )
-    return report.to_dict()
+    payload = report.to_dict()
+    if isinstance(service.client, ArcticShiftClient):
+        source = service.client.last_source
+        payload["source"] = source
+        if not source.get("comparison_available"):
+            # A truncated baseline would make everything appear newly emerging.
+            payload.update(rising=[], fading=[], emerging=[])
+            for ticker in payload.get("tickers", []):
+                ticker.update(momentum=0, change_ratio=None, is_emerging=False)
+    return payload
 
 
 async def fetch_subreddit_summary(

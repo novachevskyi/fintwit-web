@@ -135,12 +135,14 @@ function Row({
   series,
   portfolioStatus,
   onTickerSelect,
+  comparisonAvailable = true,
 }: {
   item: RedditTickerTrend
   maxMentions: number
   series?: number[]
   portfolioStatus: ReturnType<PortfolioTickerLookup>
   onTickerSelect?: (ticker: string) => void
+  comparisonAvailable?: boolean
 }) {
   const { color, arrow } = momentumTone(item.momentum)
   // Bar length is share of the loudest ticker, so the column reads as a
@@ -185,7 +187,7 @@ function Row({
         </span>
         <span className="w-14 shrink-0 text-right font-mono text-[10px] tabular-nums text-zinc-500">
           {item.mentions}
-          <span className="text-zinc-600">/{item.previous_mentions}</span>
+          {comparisonAvailable && <span className="text-zinc-600">/{item.previous_mentions}</span>}
         </span>
       </span>
 
@@ -196,7 +198,7 @@ function Row({
       </span>
 
       <span className={`text-right font-mono text-[11px] font-bold tabular-nums ${color}`}>
-        {arrow} {formatSigned(item.momentum)}
+        {comparisonAvailable ? `${arrow} ${formatSigned(item.momentum)}` : '—'}
       </span>
     </div>
   )
@@ -210,7 +212,7 @@ interface CardProps extends Omit<Props, 'limit'> {
 
 /** The ranking itself, for callers that already hold the trend report. */
 export function RedditTrendsCard({ data, loading, error, portfolioLookup, onTickerSelect }: CardProps) {
-  if (loading) {
+  if (loading && !data.captured_at) {
     return (
       <div className="flex flex-col gap-3 rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
         <div className="h-4 w-32 animate-pulse rounded bg-zinc-800" />
@@ -221,7 +223,7 @@ export function RedditTrendsCard({ data, loading, error, portfolioLookup, onTick
     )
   }
 
-  if (error) {
+  if (error && !data.captured_at) {
     return <Notice>Failed to load Reddit trends.</Notice>
   }
 
@@ -243,7 +245,7 @@ export function RedditTrendsCard({ data, loading, error, portfolioLookup, onTick
   const maxMentions = Math.max(...data.tickers.map((t) => t.mentions), 0)
   const series = data.timeline?.series ?? {}
   const worker = data.worker
-  const refreshFailing = worker?.state === 'error' || worker?.state === 'empty'
+  const refreshFailing = error || worker?.state === 'error' || worker?.state === 'empty'
   const emerging = data.emerging ?? []
   const fading = data.fading ?? []
 
@@ -255,15 +257,18 @@ export function RedditTrendsCard({ data, loading, error, portfolioLookup, onTick
           {data.subreddits.length} subs · {formatAgo(data.captured_at)}
         </span>
       </div>
-      {refreshFailing && worker && (
+      {refreshFailing && (
         <div className="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-300">
           Refresh failing — showing the run from {formatAgo(data.captured_at)}.
-          {worker.last_error && (
+          {worker?.last_error && (
             <span className="mt-0.5 block break-words font-mono text-[10px] text-amber-200/80">
               {worker.last_error}
             </span>
           )}
         </div>
+      )}
+      {data.source?.comparison_available === false && (
+        <p className="mb-2 text-[11px] text-amber-300">Partial archive coverage — momentum and emerging labels withheld.</p>
       )}
       <div className="mb-2 flex items-center gap-2 font-mono text-[10px] text-zinc-600">
         <span className="w-[72px]">ticker</span>
@@ -280,6 +285,7 @@ export function RedditTrendsCard({ data, loading, error, portfolioLookup, onTick
             series={series[item.symbol]}
             portfolioStatus={portfolioLookup?.(item.symbol) ?? null}
             onTickerSelect={onTickerSelect}
+            comparisonAvailable={data.source?.comparison_available !== false}
           />
         ))}
       </div>

@@ -85,6 +85,7 @@ from ..services.congress_trades_service import get_congress_trades
 from ..services.fund_holdings_service import get_fund_holdings, make_cusip_mapper
 from ..services.insider_trades_service import get_insider_trades
 from ..services.earnings_service import get_earnings_calendar, get_earnings_results
+from ..schemas.earnings import EarningsCalendarResponse, EarningsResultsResponse
 from ..services.events_service import get_economic_events
 from ..services.fear_greed_service import get_feargreed
 from ..services.fx_rates import get_fx_rates
@@ -137,7 +138,9 @@ from ..services.stock_fear_greed_service import (
 )
 from ..services.stocktwits_service import get_stocktwits_data
 from ..services.trader_scoring import extract_calls
-from ..services.unusual_whales import get_spy_heatmap, summarize_spy_sectors
+from ..services.spy_heatmap_service import get_spy_heatmap
+from ..services.unusual_whales import summarize_spy_sectors
+from ..schemas.heatmap import SectorOverviewResponse, SpyHeatmapResponse
 from ..services.extended_hours_service import (
     get_snapshot as get_extended_hours_snapshot,
 )
@@ -277,15 +280,18 @@ async def lifespan(app: FastAPI):
     gamma_exposure_interval = int(
         os.getenv("GAMMA_EXPOSURE_INTERVAL", GAMMA_EXPOSURE_INTERVAL)
     )
-    gamma_exposure_task = asyncio.create_task(
-        run_gamma_exposure_snapshots(
-            GAMMA_EXPOSURE_REPO,
-            symbol=GAMMA_EXPOSURE_SYMBOL,
-            interval=gamma_exposure_interval,
+    gamma_exposure_tasks = [
+        asyncio.create_task(
+            run_gamma_exposure_snapshots(
+                GAMMA_EXPOSURE_REPO,
+                symbol=symbol,
+                interval=gamma_exposure_interval,
+            )
         )
-    )
+        for symbol in (GAMMA_EXPOSURE_SYMBOL, "QQQ")
+    ]
     logger.info(
-        "[gamma-exposure] snapshot worker started (interval=%ds)",
+        "[gamma-exposure] SPY/QQQ snapshot workers started (interval=%ds)",
         gamma_exposure_interval,
     )
 
@@ -336,9 +342,11 @@ async def lifespan(app: FastAPI):
         advisor_eval_task.cancel()
         with suppress(asyncio.CancelledError):
             await advisor_eval_task
-        gamma_exposure_task.cancel()
-        with suppress(asyncio.CancelledError):
-            await gamma_exposure_task
+        for gamma_task in gamma_exposure_tasks:
+            gamma_task.cancel()
+        for gamma_task in gamma_exposure_tasks:
+            with suppress(asyncio.CancelledError):
+                await gamma_task
         fund_holdings_task.cancel()
         with suppress(asyncio.CancelledError):
             await fund_holdings_task
@@ -463,7 +471,7 @@ async def stock_halts(request: Request, _=Depends(api_key_dep)):
     return data
 
 
-@app.get("/api/earnings/calendar")
+@app.get("/api/earnings/calendar", response_model=EarningsCalendarResponse)
 async def earnings_calendar(
     request: Request,
     days: int = Query(7, ge=1, le=14),
@@ -477,7 +485,7 @@ async def earnings_calendar(
     return data
 
 
-@app.get("/api/earnings/results")
+@app.get("/api/earnings/results", response_model=EarningsResultsResponse)
 async def earnings_results(
     request: Request,
     days: int = Query(5, ge=1, le=14),
@@ -729,7 +737,7 @@ async def news_overview(
         "articles": articles,
         "sentiment": summarize_news_sentiment(articles),
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "source": "yfinance",
+          "source": "yahoo_finance",
     }
 
 
@@ -809,12 +817,14 @@ _SPY_HEATMAP_DATE_RANGES = [
 ]
 
 
-@app.get("/api/spy-heatmap")
+@app.get("/api/spy-heatmap", response_model=SpyHeatmapResponse)
 async def spy_heatmap(
     request: Request,
     date: str = Query("one_day", enum=_SPY_HEATMAP_DATE_RANGES),
     _=Depends(api_key_dep),
 ):
+    if date not in _SPY_HEATMAP_DATE_RANGES:
+        raise HTTPException(status_code=400, detail="Invalid heatmap date range")
     client: httpx.AsyncClient = request.app.state.http_client
     data = await get_spy_heatmap(client, date=date)
     if data is None:
@@ -822,17 +832,24 @@ async def spy_heatmap(
     return data
 
 
-@app.get("/api/spy-heatmap/sectors")
+@app.get("/api/spy-heatmap/sectors", response_model=SectorOverviewResponse)
 async def spy_heatmap_sectors(
     request: Request,
     date: str = Query("one_day", enum=_SPY_HEATMAP_DATE_RANGES),
     _=Depends(api_key_dep),
 ):
+    if date not in _SPY_HEATMAP_DATE_RANGES:
+        raise HTTPException(status_code=400, detail="Invalid heatmap date range")
     client: httpx.AsyncClient = request.app.state.http_client
     data = await get_spy_heatmap(client, date=date)
     if data is None:
         raise HTTPException(status_code=503, detail="Service Unavailable")
-    return {"sectors": summarize_spy_sectors(data)}
+    return {
+        "sectors": summarize_spy_sectors(data),
+        "source": data["source"],
+        "as_of": data["as_of"],
+        "stale": data["stale"],
+    }
 
 
 _SECTOR_ROTATION_TIMEFRAMES = ["daily", "weekly"]
@@ -935,6 +952,49 @@ async def reddit_wsb(
     return data
 
 
+@app.get("/api/reddit/status")
+async def reddit_source_status(_=Depends(api_key_dep)):
+    """Source health only: this endpoint never triggers external collection."""
+    from ..services.arctic_shift import archive_enabled, get_archive
+
+    worker = reddit_worker_status()
+    run = await REDDIT_TREND_REPO.latest_run(limit=1)
+    if archive_enabled():
+        archive = get_archive()
+        targets = list(dict.fromkeys([
+            *reddit_trends_service.default_subreddits(), *archive.health, *archive.cache,
+        ]))
+        status = archive.metadata(targets)
+    else:
+        status = {"provider": "reddit", "label": "Reddit API", "warnings": [], "state": "ok"}
+    warnings = status["warnings"]
+    analysis = reddit_trends_service.analysis_progress()
+    if worker.get("state") == "warming_up" and worker.get("last_attempt_at"):
+        started = datetime.fromisoformat(worker["last_attempt_at"])
+        if (datetime.now(timezone.utc) - started).total_seconds() > 300:
+            warnings.append("Reddit analysis models have been loading for over five minutes. Collection may work while trend analysis is delayed.")
+    if (
+        worker.get("state") == "scraping" and analysis
+        and datetime.now(timezone.utc).timestamp() - analysis["last_progress_at"] > 300
+    ):
+        warnings.append("Local Reddit analysis has made no progress for over five minutes. Source collection may still work; the trend report is waiting for the models.")
+    if worker.get("state") in ("error", "empty", "unavailable"):
+        warnings.append(f"Trend refresh failed: {worker.get('last_error') or worker['state']}")
+    if os.getenv("REDDIT_TRENDS_ENABLED", "1").lower() not in ("1", "true", "yes"):
+        warnings.append("Automatic Reddit trend collection is turned off.")
+    if run:
+        age = (datetime.now(timezone.utc) - datetime.fromisoformat(run["captured_at"])).total_seconds()
+        stale_after = max(1800, int(os.getenv("REDDIT_TREND_INTERVAL", "900")) * 2)
+        if age > stale_after:
+            warnings.append("The saved trend report is stale. Showing the last successful report until collection recovers.")
+        if run.get("source", {}).get("comparison_available") is False:
+            warnings.append("Trend coverage is partial; momentum and emerging labels are withheld.")
+    return {
+        **status, "state": "warning" if warnings else status["state"],
+        "worker": worker, "analysis": analysis, "report_at": run["captured_at"] if run else None,
+    }
+
+
 @app.get("/api/reddit/trends")
 async def reddit_trends(
     limit: int = Query(25, ge=1, le=100),
@@ -1022,9 +1082,11 @@ async def integrations_status(_=Depends(api_key_dep)):
     The frontend uses this to hide sections (Signa, Reddit) that need a
     self-hosted user's own API keys before they show any data.
     """
+    from ..services.arctic_shift import archive_enabled
+
     return {
         "signa": has_signa_key(),
-        "reddit": has_reddit_credentials(),
+        "reddit": archive_enabled() or has_reddit_credentials(),
     }
 
 

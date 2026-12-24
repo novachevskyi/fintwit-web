@@ -11,9 +11,11 @@ export function useRedditWsb(limit = 8, subreddit = 'wallstreetbets') {
 
     setLoading(true)
     setError(false)
+    setData([])
 
     const params = new URLSearchParams({ limit: String(limit), subreddit })
-    fetch(`/api/reddit/wsb?${params}`, { signal: controller.signal })
+    let timer: ReturnType<typeof setTimeout>
+    const load = () => fetch(`/api/reddit/wsb?${params}`, { signal: controller.signal })
       .then((res) => {
         if (!res.ok) throw new Error('Failed to fetch Reddit WSB data')
         return res.json()
@@ -26,10 +28,14 @@ export function useRedditWsb(limit = 8, subreddit = 'wallstreetbets') {
         setError(true)
       })
       .finally(() => {
-        if (!controller.signal.aborted) setLoading(false)
+        if (!controller.signal.aborted) {
+          setLoading(false)
+          timer = setTimeout(load, 60_000)
+        }
       })
+    load()
 
-    return () => controller.abort()
+    return () => { controller.abort(); clearTimeout(timer) }
   }, [limit, subreddit])
 
   return { data, loading, error }

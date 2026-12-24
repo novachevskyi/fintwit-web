@@ -1,9 +1,9 @@
 from datetime import datetime, timezone
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.services import news_digest
+from app.services import news_digest, news_service
 from app.services.news_digest import (
     build_digest,
     cluster_articles,
@@ -29,7 +29,8 @@ def _article(title, url, date="2026-10-15T16:00:00Z", source="Reuters", **extra)
 
 
 @pytest.fixture(autouse=True)
-def _clear_cache():
+def _clear_cache(monkeypatch):
+    monkeypatch.setattr(news_service, "_fetch_rss", AsyncMock(return_value=[]))
     news_digest._CACHE.clear()
     yield
     news_digest._CACHE.clear()
@@ -166,3 +167,24 @@ async def test_get_market_news_returns_none_when_every_feed_fails():
     with patch("yfinance.Ticker", side_effect=RuntimeError("429")):
         assert await get_market_news(["SPY"]) is None
     assert news_digest._CACHE == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raises", [False, True])
+async def test_market_overview_reuses_rss_fallback_and_cache(monkeypatch, raises):
+    fallback = AsyncMock(
+        return_value=[_article("Market headline", "https://example.com/story")]
+    )
+    monkeypatch.setattr(news_service, "_fetch_rss", fallback)
+    primary = (
+        MagicMock(side_effect=RuntimeError("Yahoo down"))
+        if raises
+        else MagicMock(return_value=[])
+    )
+    monkeypatch.setattr(news_service, "_fetch_news_sync", primary)
+
+    first = await get_market_news(["SPY"])
+    assert first[0]["title"] == "Market headline"
+    assert await get_market_news(["SPY"]) == first
+    fallback.assert_awaited_once_with("SPY", 20)
+    primary.assert_called_once_with("SPY", 20)

@@ -11,6 +11,7 @@ from .ml.chart import _chart_enabled
 from .ml.options_ner import options_ner_enabled
 from .runtime.streamer import _credential_source
 from .services.reddit_service import has_reddit_credentials
+from .services.arctic_shift import archive_enabled
 from .services.signa import has_signa_key
 
 _CLOUDFLARE_ACCESS_VARS = (
@@ -36,7 +37,11 @@ def integration_status() -> dict[str, str]:
     return {
         "X timeline": _credential_source() or "off (set X_AUTH_TOKEN, X_CT0)",
         "Reddit": (
-            "authenticated" if has_reddit_credentials() else "unauthenticated fallback"
+            "Arctic Shift archive (no key)"
+            if archive_enabled()
+            else "authenticated"
+            if has_reddit_credentials()
+            else "unauthenticated fallback"
         ),
         "IBKR": "on" if _flag("IBKR_ENABLED") else "off",
         "Signa": "on" if has_signa_key() else "off",

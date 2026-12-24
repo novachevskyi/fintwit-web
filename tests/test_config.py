@@ -10,6 +10,7 @@ INTEGRATION_VARS = (
     "REDDIT_CLIENT_SECRET",
     "REDDIT_PERSONAL_USE",
     "REDDIT_SECRET",
+    "REDDIT_SOURCE",
     "IBKR_ENABLED",
     "SIGNA_KEY",
     "CLOUDFLARE_ACCESS_API_TOKEN",
@@ -52,7 +53,7 @@ def test_default_ibkr_port_reads_trading_mode(monkeypatch):
 def test_integration_status_defaults_to_off(clean_env):
     status = config.integration_status()
     assert status["X timeline"].startswith("off")
-    assert status["Reddit"] == "unauthenticated fallback"
+    assert status["Reddit"] == "Arctic Shift archive (no key)"
     assert status["IBKR"] == "off"
     assert status["Signa"] == "off"
     assert status["Access admin"] == "off"
@@ -65,6 +66,7 @@ def test_integration_status_reports_configured(clean_env):
     clean_env.setenv("X_CT0", "csrf")
     clean_env.setenv("REDDIT_PERSONAL_USE", "id")
     clean_env.setenv("REDDIT_SECRET", "secret")
+    clean_env.setenv("REDDIT_SOURCE", "reddit")
     clean_env.setenv("IBKR_ENABLED", "true")
     clean_env.setenv("SIGNA_KEY", "key")
     clean_env.setenv("API_KEY", "key")

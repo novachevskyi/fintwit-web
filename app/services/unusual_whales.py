@@ -1,4 +1,5 @@
 import logging
+import math
 import httpx
 
 logger = logging.getLogger(__name__)
@@ -30,20 +31,23 @@ async def get_spy_heatmap(
     }
 
     try:
-        response = await client.get(url, headers=headers, params=params)
+        response = await client.get(url, headers=headers, params=params, timeout=5)
         response.raise_for_status()
         return response.json()
     except (httpx.RequestError, httpx.HTTPStatusError, ValueError) as e:
-        logger.exception(f"Could not fetch SPY heatmap data from Unusual Whales: {e}")
+        logger.warning("Could not fetch SPY heatmap data from Unusual Whales: %r", e)
         return None
 
 
 def _to_float(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
     if isinstance(value, (int, float)):
-        return float(value)
+        return float(value) if math.isfinite(value) else None
     if isinstance(value, str):
         try:
-            return float(value)
+            result = float(value)
+            return result if math.isfinite(result) else None
         except ValueError:
             return None
     return None
@@ -51,7 +55,8 @@ def _to_float(value: object) -> float | None:
 
 def _finalize_bucket(bucket: dict) -> dict:
     market_cap = bucket["market_cap"]
-    change_percent = bucket["weighted_change"] / market_cap if market_cap else None
+    priced_cap = bucket["priced_cap"]
+    change_percent = bucket["weighted_change"] / priced_cap if priced_cap else None
     return {
         "market_cap": market_cap,
         "change_percent": change_percent,
@@ -97,8 +102,8 @@ def summarize_spy_sectors(payload: dict | None) -> list[dict]:
         close = _to_float(row.get("close"))
         prev_close = _to_float(row.get("prev_close"))
 
-        change_percent = None
-        if close is not None and prev_close:
+        change_percent = _to_float(row.get("change_percent"))
+        if change_percent is None and close is not None and prev_close:
             change_percent = (close - prev_close) / prev_close * 100
 
         sector_bucket = sectors.setdefault(
@@ -106,6 +111,7 @@ def summarize_spy_sectors(payload: dict | None) -> list[dict]:
             {
                 "market_cap": 0.0,
                 "weighted_change": 0.0,
+                "priced_cap": 0.0,
                 "stock_count": 0,
                 "subsectors": {},
             },
@@ -114,15 +120,22 @@ def summarize_spy_sectors(payload: dict | None) -> list[dict]:
         sector_bucket["market_cap"] += market_cap
         if change_percent is not None:
             sector_bucket["weighted_change"] += change_percent * market_cap
+            sector_bucket["priced_cap"] += market_cap
 
         sub_bucket = sector_bucket["subsectors"].setdefault(
             industry,
-            {"market_cap": 0.0, "weighted_change": 0.0, "stock_count": 0},
+            {
+                "market_cap": 0.0,
+                "weighted_change": 0.0,
+                "priced_cap": 0.0,
+                "stock_count": 0,
+            },
         )
         sub_bucket["stock_count"] += 1
         sub_bucket["market_cap"] += market_cap
         if change_percent is not None:
             sub_bucket["weighted_change"] += change_percent * market_cap
+            sub_bucket["priced_cap"] += market_cap
 
     result = []
     for sector, bucket in sectors.items():

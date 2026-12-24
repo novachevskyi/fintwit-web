@@ -793,6 +793,17 @@ export type SpyHeatmapItem = {
   close?: number | string | null;
   prev_close?: number | string | null;
   marketcap?: number | string | null;
+  change_percent?: number | null;
+};
+
+export type HeatmapMetadata = {
+  source?: "unusual_whales" | "tradingview";
+  as_of?: string;
+  stale?: boolean;
+};
+
+export type SpyHeatmapResponse = HeatmapMetadata & {
+  data: SpyHeatmapItem[];
 };
 
 export type SectorSubsectorPerformance = {
@@ -810,7 +821,7 @@ export type SectorPerformance = {
   subsectors: SectorSubsectorPerformance[];
 };
 
-export type SectorOverviewResponse = {
+export type SectorOverviewResponse = HeatmapMetadata & {
   sectors: SectorPerformance[];
 };
 
@@ -1081,6 +1092,7 @@ export type RedditTickerTrend = {
 };
 
 export type RedditTrendReport = {
+  source?: RedditSourceStatus;
   // False when `reddit-stock-analyzer` is not installed in the deployment;
   // distinct from captured_at === null, which means "not scraped yet".
   available: boolean;
@@ -1099,6 +1111,27 @@ export type RedditTrendReport = {
   by_subreddit?: RedditSubredditSummary[];
   timeline?: RedditTrendTimeline;
   worker?: RedditTrendWorkerStatus;
+};
+
+export type RedditSourceStatus = {
+  analysis?: { total: number; cached: number; new_done: number; new_total: number };
+  provider: string;
+  label: string;
+  note?: string;
+  state: string;
+  warnings: string[];
+  report_at?: string | null;
+  comparison_available?: boolean;
+  worker?: RedditTrendWorkerStatus;
+  subreddits?: Array<{
+    subreddit: string;
+    state: string;
+    last_success_at?: string | null;
+    last_attempt_at?: string | null;
+    newest_post_at?: string | null;
+    complete: boolean;
+    posts: number;
+  }>;
 };
 
 // One subreddit's slice of a trend run (SubredditSummary in the package).
@@ -1246,8 +1279,18 @@ export type EarningsRow = {
   website: string | null;
   /** Reported EPS, once the company has reported (fintwit-bot #296). */
   eps_actual?: number | null;
-  /** Nasdaq's surprise vs consensus, in percent. */
+  /** Reporting currency for EPS; null when the provider did not identify it. */
+  eps_currency?: string | null;
+  /** Provider's surprise vs consensus, in percent. */
   surprise_pct?: number | null;
+};
+
+export type EarningsMetadata = {
+  source: string;
+  sources?: string[];
+  as_of?: string | null;
+  failed_dates?: string[];
+  stale_dates?: string[];
 };
 
 export type EarningsOutcome = "beat" | "miss" | "inline";
@@ -1258,7 +1301,7 @@ export type EarningsResult = EarningsRow & {
   outcome: EarningsOutcome | null;
 };
 
-export type EarningsResults = {
+export type EarningsResults = EarningsMetadata & {
   start_date: string;
   end_date: string;
   results: EarningsResult[];
@@ -1272,7 +1315,7 @@ export type EarningsCalendarDay = {
   rows: EarningsRow[];
 };
 
-export type EarningsCalendar = {
+export type EarningsCalendar = EarningsMetadata & {
   start_date: string;
   end_date: string;
   days: EarningsCalendarDay[];

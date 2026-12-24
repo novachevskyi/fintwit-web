@@ -11,6 +11,8 @@ from typing import Any
 
 import httpx
 
+from .arctic_shift import ArchiveUnavailable, archive_enabled, get_archive
+
 logger = logging.getLogger(__name__)
 
 URL_REGEX = r"(?P<url>https?://[^\s]+)"
@@ -287,6 +289,17 @@ async def get_reddit_hot_posts(
 
     # Keep limits bounded even when called outside API-layer validation.
     bounded_limit = max(1, min(int(limit), 50))
+
+    if archive_enabled():
+        try:
+            result = await get_archive().collect(subreddit_name, fallback=True)
+            return [
+                _normalize_post_payload(row, subreddit_name)
+                for row in result["posts"][:bounded_limit]
+            ]
+        except ArchiveUnavailable as exc:
+            logger.warning("[reddit] %s", exc)
+            return None
 
     try:
         praw_posts = await _fetch_with_asyncpraw(

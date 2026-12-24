@@ -12,7 +12,7 @@ const EMPTY: RedditTrendReport = {
  * Latest stored Reddit trend ranking (issue #6).
  *
  * The endpoint serves the last completed worker run, so this is a plain fetch
- * with no polling — a new run only lands every 15 minutes by default.
+ * polling once a minute. Keep the last completed report if refreshing fails.
  */
 export function useRedditTrends(limit = 10) {
   const [data, setData] = useState<RedditTrendReport>(EMPTY)
@@ -21,7 +21,6 @@ export function useRedditTrends(limit = 10) {
 
   const load = useCallback(
     (signal?: AbortSignal) => {
-      setLoading(true)
       setError(false)
 
       return fetch(`/api/reddit/trends?limit=${limit}`, { signal })
@@ -45,8 +44,13 @@ export function useRedditTrends(limit = 10) {
 
   useEffect(() => {
     const controller = new AbortController()
-    load(controller.signal)
-    return () => controller.abort()
+    let timer: ReturnType<typeof setTimeout>
+    const poll = async () => {
+      await load(controller.signal)
+      if (!controller.signal.aborted) timer = setTimeout(poll, 60_000)
+    }
+    poll()
+    return () => { controller.abort(); clearTimeout(timer) }
   }, [load])
 
   return { data, loading, error, refresh: load }

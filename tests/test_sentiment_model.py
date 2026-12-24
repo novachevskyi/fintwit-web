@@ -12,6 +12,15 @@ from app.ml.sentiment import (
 )
 
 
+def test_attribute_segments_understands_normalized_forex_and_futures_aliases():
+    assert attribute_segments(
+        ["Long EUR/USD after the release", "Short GBPUSD on the bounce", "Buying $CL_F", "Selling $CL"],
+        ["EURUSD", "GBPUSD", "CL=F", "CL"],
+    ) == {"EURUSD": [0], "GBPUSD": [1], "CL=F": [2], "CL": [3]}
+    assert attribute_segments(["Buying $NQ_F", "Selling ES=F"], ["NQ", "ES"]) == {"NQ": [0], "ES": [1]}
+    assert attribute_segments(["Buying $CL=F"], ["CL=F", "CL"]) == {"CL=F": [0]}
+
+
 def test_split_main_and_quoted_text_for_quote_tweet():
     text = (
         "Bullish update from me\n\n> [@user](https://x.com/user):\n> Bearish prior idea"

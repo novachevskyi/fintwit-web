@@ -16,6 +16,23 @@ class DummyTweet:
         return dict(self._payload)
 
 
+@pytest.mark.asyncio
+async def test_live_post_recognition_reaches_enrichment_and_saved_payload():
+    repo = MagicMock(upsert_many=AsyncMock(return_value=1))
+    broadcaster = MagicMock(publish=AsyncMock())
+    enricher = MagicMock(classify=AsyncMock(return_value=[{"symbol": "EURUSD", "kind": "FOREX"}]))
+    tweet = DummyTweet({
+        "id": 123, "text": "Long EUR/USD and $NQ_F; watching $CL_F and $CL",
+        "tickers": [], "hashtags": [], "media": [],
+        "created_at": "2026-11-05T10:00:00+00:00",
+    })
+    await streamer._process_tweet(tweet, {}, repo, broadcaster, enricher, None, None, None)
+    enricher.classify.assert_awaited_once_with(["EURUSD", "NQ", "CL=F", "CL"])
+    stored = repo.upsert_many.await_args.args[0][0]
+    assert stored["tickers"] == ["EURUSD", "NQ", "CL=F", "CL"]
+    assert stored["assets"] == [{"symbol": "EURUSD", "kind": "FOREX"}]
+
+
 @pytest.fixture(autouse=True)
 def curl_credentials(tmp_path, monkeypatch):
     """Authenticate via a curl file so run_stream doesn't skip the stream."""

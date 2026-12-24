@@ -908,8 +908,11 @@ export default function App() {
 
             {route === 'options' && (
               <div className="space-y-4">
-                <ErrorBoundary label="Gamma exposure">
-                  <GammaExposureWidget />
+                <ErrorBoundary label="SPY gamma exposure">
+                  <GammaExposureWidget symbol="SPY" />
+                </ErrorBoundary>
+                <ErrorBoundary label="QQQ gamma exposure">
+                  <GammaExposureWidget symbol="QQQ" />
                 </ErrorBoundary>
                 <ErrorBoundary label="Market positioning">
                   <MarketPositioningWidget />

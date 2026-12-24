@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { RedditTrendsCard } from './RedditTrendsWidget'
 import RedditSummaryPanel from './RedditSummaryPanel'
 import RedditWsbWidget from './RedditWsbWidget'
+import RedditSourceNotice from './RedditSourceNotice'
 import { useRedditCategories } from '../hooks/useRedditCategories'
 import { useRedditTrends } from '../hooks/useRedditTrends'
 
@@ -20,7 +21,7 @@ const DEFAULT_SUBREDDIT = 'wallstreetbets'
 // One fetch of the trend report feeds both the ranking and the summary.
 function TrendsTab() {
   const { data, loading, error } = useRedditTrends(20)
-  const hasRun = !loading && !error && data.available && Boolean(data.captured_at)
+  const hasRun = data.available && Boolean(data.captured_at)
 
   return (
     <div className={hasRun ? 'grid items-start gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]' : ''}>
@@ -44,6 +45,7 @@ export default function RedditSection() {
 
   return (
     <div className="space-y-4">
+      <RedditSourceNotice />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div
           role="tablist"
